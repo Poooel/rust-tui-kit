@@ -1,4 +1,4 @@
-//! Config files: ~/.config/<file name> or an explicit path, read as TOML.
+//! Config files: ~/.config/<program name>.toml or an explicit path, read as TOML.
 
 use std::collections::HashSet;
 use std::env;
@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
 use thiserror::Error;
+
+use crate::program;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -32,13 +34,20 @@ pub enum ConfigError {
     Invalid { path: PathBuf, message: String },
 }
 
-/// The explicit path, or ~/.config/file_name.
-pub fn path(explicit: Option<&Path>, file_name: &str) -> Result<PathBuf, ConfigError> {
+/// The explicit path, or ~/.config/<program name>.toml. A binary that a project renames to
+/// X-procmon reads ~/.config/X-procmon.toml.
+pub fn path(explicit: Option<&Path>) -> Result<PathBuf, ConfigError> {
     if let Some(path) = explicit {
         return Ok(path.to_owned());
     }
-    let home = env::var_os("HOME").ok_or_else(|| ConfigError::MissingHome(file_name.to_owned()))?;
-    Ok(path_in_home(Path::new(&home), file_name))
+    let file_name = file_name();
+    let home = env::var_os("HOME").ok_or_else(|| ConfigError::MissingHome(file_name.clone()))?;
+    Ok(path_in_home(Path::new(&home), &file_name))
+}
+
+/// The config file name of the running program: <program name>.toml.
+pub fn file_name() -> String {
+    format!("{}.toml", program::name())
 }
 
 /// home/.config/file_name.
@@ -147,13 +156,19 @@ mod tests {
     #[test]
     fn uses_the_explicit_path_or_the_config_folder() {
         assert_eq!(
-            path(Some(Path::new("custom.toml")), "tool.toml").unwrap(),
+            path(Some(Path::new("custom.toml"))).unwrap(),
             PathBuf::from("custom.toml")
         );
         assert_eq!(
             path_in_home(Path::new("/home/user"), "tool.toml"),
             PathBuf::from("/home/user/.config/tool.toml")
         );
+    }
+
+    #[test]
+    fn names_the_config_file_after_the_program() {
+        assert_eq!(file_name(), format!("{}.toml", program::name()));
+        assert!(!program::name().is_empty());
     }
 
     #[test]

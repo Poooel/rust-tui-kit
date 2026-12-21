@@ -14,7 +14,8 @@ to run commands over SSH.
 - `terminal`: the `Tool` trait and the run loop.
 - `process`: command execution with timeout, input and cancellation.
 - `ssh`: SSH commands with shared options, quoting and error texts.
-- `config`: config files in `~/.config`, read as TOML.
+- `config`: config files in `~/.config`, named after the program, read as TOML.
+- `program`: the name that the program was started with.
 - `testing`: helpers for render, key and mouse tests.
 
 ## Use
@@ -24,6 +25,11 @@ Add a git dependency on a tag:
 ```toml
 rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.3.0" }
 ```
+
+A tool never shows a fixed name, because each project renames the binaries (for
+example `X-procmon`). `program::name` gives the name that the program was
+started with, for error messages and `--version`. The default config file is
+`~/.config/<program name>.toml`.
 
 Implement `terminal::Tool` and call `terminal::run`. The kit draws the outer
 frame and the help, and handles Ctrl+C, `?` and `q`.
