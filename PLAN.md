@@ -1,0 +1,168 @@
+# Rust TUI Kit Plan
+
+Status: step 2 (kit) done. Step 3 (first tool) next.
+
+Last updated: 2026-12-21
+
+This document records the decisions for rust-tui-kit. It is the durable source
+of truth for the work. Update this document when a decision changes.
+
+## 1. Purpose
+
+Extract the code that rust-logs-explorer, rust-logs-monitor and rust-monitor
+repeat into one shared Rust crate.
+
+The crate has two goals:
+
+- Make the tools consistent. A change in the kit applies to all tools.
+- Make it easy to build new terminal tools with the same look and behavior.
+
+## 2. Core decisions
+
+- Use a separate repository: Poooel/rust-tui-kit on GitHub.
+- Make the repository public. A public repository needs no deploy keys, no CI
+  secrets and no local Cargo configuration.
+- Do not publish to crates.io. crates.io is always public and permanent, and
+  each change needs a publish step. The tools are not on crates.io, so it gives
+  nothing.
+- Do not use a monorepo or a Cargo workspace for the tools.
+- The tools use a git dependency on a tag:
+
+      rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.1.0" }
+
+  Cargo.lock pins the exact commit.
+- Make one crate with modules. Do not add feature flags. All tools need all
+  parts, and no part adds a heavy dependency.
+- Use Rust 1.100.1 (latest stable on 2026-12-21) for the kit and for the three
+  tools. Set it as rust-version and as the CI toolchain. Expect small Clippy
+  fixes in the tools, because CI uses -D warnings.
+- Put only shared code in the kit. Business logic stays in the tools.
+- Do not keep compatibility layers. When a tool moves to the kit, delete its
+  own copy of the code.
+- Because the repository is public, do not put hostnames, configuration
+  examples or tool-specific text in it.
+- When the copies of a component are different, list each difference. The user
+  chooses which behavior wins.
+
+## 3. Scope
+
+### In scope
+
+- Theme: colors and base styles.
+- Widget helpers: centered area, border titles, rounded panels, focus and
+  toggle colors.
+- Shortcut labels (orange key, no bold).
+- Glow animation for status text.
+- Highlighted text spans.
+- Searchable help overlay: drawing, state and keys.
+- Text input in a panel border with a cursor: drawing and keys.
+- Common key handling: help, quit, filter editing, both backspace encodings.
+- Mouse handling (new feature, see step 5).
+- Terminal setup, restore and run loop.
+- Process execution with timeout, cancellation and background readers.
+- SSH command execution (ssh binary, BatchMode, timeouts).
+- Shell quoting for remote commands.
+- Config loading: path resolution, read, TOML parse, value checks, error type.
+
+### Out of scope
+
+- Remote commands (ps, find, save) and the parsing of their output.
+- Config structs of each tool.
+- Domain state: hosts, files, loggers, processes, search, streams.
+- Tool-specific help text and layouts.
+
+## 4. Decisions from the analysis
+
+The analysis of 2026-12-21 compared the three tools. The user accepted all
+recommendations:
+
+- The kit owns the run loop. Each tool implements the Tool trait. The kit
+  draws the outer frame and the help, and handles Ctrl+C, ? and q (also Q).
+- The loop waits at most 16 ms for events, reads all waiting events, and gives
+  Press and Repeat keys to the tool. The kit asks the terminal to report key
+  event types.
+- The help comes from structured sections. The kit adds the global keys,
+  aligns the columns and sizes the overlay from its content.
+- Shortcut labels use a string key with an ASCII case-insensitive match. All
+  items in a border share one bracket, separated by two spaces.
+- Panels have bold titles and one empty column between them.
+- Lists keep the selected row in the middle and mark it with ">". All lists
+  accept j/k.
+- Text fields: Enter keeps the text, Esc clears it, Up and Down end editing
+  and move the selection. The field shows ": text" while it is applied.
+- The status text is cut at the end to the screen width.
+- SSH uses -T, BatchMode=yes, ConnectTimeout=10 and "--". Configs reject SSH
+  targets that start with "-" and NUL characters.
+- Commands run with a 10 ms poll, optional input and optional cancellation.
+  Errors use thiserror.
+- These stay in the tools: the CLI --config argument, the CI workflows, and
+  the explorer-only features (navigation acceleration, local host detection,
+  diagnostics).
+
+Defects that the kit fixes:
+
+- rust-logs-monitor and rust-monitor did not restore the terminal after a
+  panic.
+- rust-logs-monitor and rust-monitor gave SSH targets that start with "-" to
+  ssh.
+- rust-logs-explorer and rust-monitor did not cut a long status text.
+
+## 5. Proposed modules
+
+- theme: colors and base styles.
+- widgets: centered area, border titles, panels, popups, shortcut labels,
+  glow, highlights, scrolling.
+- status: task status (running, succeeded, failed) and its label.
+- help: searchable help overlay.
+- input: movement keys, list selection, text fields, later the mouse.
+- terminal: the Tool trait, setup, restore and run loop.
+- process: command execution with timeout and cancellation.
+- ssh: SSH command execution and shell quoting.
+- config: config loading and value checks.
+- testing: helpers for render tests.
+
+## 6. Steps
+
+Each step ends with a working product. Stop for user approval after steps 1
+and 2.
+
+1. Analysis. Read the three tools in full. Write a report with each duplicate,
+   each difference between the copies, and the proposed API. The user chooses
+   for each difference.
+2. Kit. Create the crate in ~/Documents/git/rust-tui-kit: Cargo.toml (edition
+   2024, rust-version 1.100.1, ratatui 0.30.2, tui-input 0.15.4), modules,
+   tests moved from the tools, and a CI workflow (fmt, clippy -D warnings,
+   test). Create the public GitHub repository and push. Tag v0.1.0 when the
+   three tools build with it.
+3. First tool. Move one tool to the kit and to Rust 1.100.1. Delete its copies.
+   Keep its behavior. Run its tests and run the tool to check it.
+4. Other tools. Do the same for the two other tools.
+5. Mouse. Add mouse handling to the kit, then use it in the tools. Decide the
+   mouse actions first. Note: when a TUI captures the mouse, normal
+   click-and-drag text selection in the terminal stops working. In most
+   terminals the user must hold Shift to select text.
+6. Cleanup. Delete the empty ~/Documents/git/rust-common-ui folder and the
+   local ANALYSIS.md (it is not in git, because the repository is public).
+
+## 7. Versioning
+
+- Tag each release as vX.Y.Z.
+- While the version is 0.x, a breaking change increases the minor number.
+- A tool updates by changing the tag in Cargo.toml and running
+  cargo update -p rust-tui-kit.
+
+## 8. Open questions
+
+- Which mouse actions the tools support in step 5.
+
+## 9. Decision log
+
+- 2026-12-21: Shared crate named rust-tui-kit. Scope covers UI, input, mouse,
+  terminal, process, SSH and config. No business logic.
+- 2026-12-21: Public GitHub repository and git dependency on a tag. No
+  crates.io, no monorepo.
+- 2026-12-21: Rust 1.100.1 for the kit and all tools.
+- 2026-12-21: One crate with modules, no feature flags.
+- 2026-12-21: The user accepted all recommendations of the analysis
+  (section 4). Migration order: rust-monitor, rust-logs-monitor,
+  rust-logs-explorer.
