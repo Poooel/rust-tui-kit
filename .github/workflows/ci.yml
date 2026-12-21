@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust 1.100.1
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - name: Fetch dependencies once
+        run: cargo +1.100.1 fetch --locked
+      - name: Check formatting
+        run: cargo +1.100.1 fmt --check
+      - name: Run Clippy
+        run: cargo +1.100.1 clippy --locked --offline --all-targets -- -D warnings
+      - name: Run tests
+        run: cargo +1.100.1 test --locked --offline
