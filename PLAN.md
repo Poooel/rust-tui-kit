@@ -1,6 +1,7 @@
 # Rust TUI Kit Plan
 
-Status: step 2 (kit) done. Step 3 (first tool) next.
+Status: steps 1 to 6 done. The three tools use v0.2.0 on their rust-tui-kit
+branches. Merging them to main is open (a merge creates a release).
 
 Last updated: 2026-12-21
 
@@ -28,7 +29,7 @@ The crate has two goals:
 - Do not use a monorepo or a Cargo workspace for the tools.
 - The tools use a git dependency on a tag:
 
-      rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.1.0" }
+      rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.2.0" }
 
   Cargo.lock pins the exact commit.
 - Make one crate with modules. Do not add feature flags. All tools need all
@@ -114,7 +115,7 @@ Defects that the kit fixes:
   glow, highlights, scrolling.
 - status: task status (running, succeeded, failed) and its label.
 - help: searchable help overlay.
-- input: movement keys, list selection, text fields, later the mouse.
+- input: movement keys, list selection, text fields, the row under the mouse.
 - terminal: the Tool trait, setup, restore and run loop.
 - process: command execution with timeout and cancellation.
 - ssh: SSH command execution and shell quoting.
@@ -151,11 +152,24 @@ and 2.
 - A tool updates by changing the tag in Cargo.toml and running
   cargo update -p rust-tui-kit.
 
-## 8. Open questions
+## 8. Mouse
 
-- Which mouse actions the tools support in step 5.
+- A tool opts in to mouse capture. The kit turns capture off on exit and after
+  a panic, and ignores mouse events while the help is open.
+- rust-logs-explorer: the wheel scrolls the pane under the pointer. A click
+  focuses a pane and selects the browser file or viewer line under it. A click
+  does not load a file.
+- rust-logs-monitor: the wheel moves the selection in the pane under the
+  pointer. A click focuses a pane and selects the file or logger under it.
+- rust-monitor: no mouse capture. It has no useful mouse actions, and capture
+  stops normal text selection.
 
-## 9. Decision log
+## 9. Open questions
+
+- When to merge the rust-tui-kit branch of each tool to main. A push to main
+  creates a release.
+
+## 10. Decision log
 
 - 2026-12-21: Shared crate named rust-tui-kit. Scope covers UI, input, mouse,
   terminal, process, SSH and config. No business logic.
@@ -166,3 +180,6 @@ and 2.
 - 2026-12-21: The user accepted all recommendations of the analysis
   (section 4). Migration order: rust-monitor, rust-logs-monitor,
   rust-logs-explorer.
+- 2026-12-21: v0.1.0 released; the three tools moved to it.
+- 2026-12-21: Mouse actions as in section 8. v0.2.0 released with mouse
+  capture.
