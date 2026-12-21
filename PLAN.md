@@ -160,7 +160,8 @@ and 2.
 - Every shortcut label is a button, as in OpenCode: a left press and release on
   the same label sends its key. The tool gets the mouse event first, so it can
   focus the pane under the pointer. Text-field and task labels are buttons too.
-  In "n/N match", the N column sends N and the other columns send n.
+  In "n/N match", the N column sends N and the other columns send n. The space on
+  each side of the text is part of the button.
 - The label under the pointer gets the SELECTION background, and the terminal
   shows its hand pointer there (OSC 22, as in OpenTUI).
 - While a text field is edited, labels do nothing, because a click would type
@@ -214,3 +215,5 @@ and 2.
 - 2026-12-21: New names rs-procmon, rs-logcfg and rs-logex. No fixed name in
   the tools, and the config file is named after the program (section 9).
   v0.4.0 released.
+- 2026-12-21: The space on each side of a label is part of its button. v0.5.0
+  released.

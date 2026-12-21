@@ -76,20 +76,17 @@ impl<'frame, 'buffer> Ui<'frame, 'buffer> {
         self.clicks
     }
 
-    /// Makes a label that starts at start clickable. keys has the key of each column, None
-    /// for a column that is not clickable. Only the columns inside visible are clickable.
-    pub(crate) fn add_label(&mut self, start: Position, keys: &[Option<KeyCode>], visible: Rect) {
+    /// Makes a label that starts at start clickable. keys has the key of each column.
+    /// Only the columns inside visible are clickable.
+    pub(crate) fn add_label(&mut self, start: Position, keys: &[KeyCode], visible: Rect) {
         if self.typing {
             return;
         }
-        for (offset, key) in keys.iter().enumerate() {
+        for (offset, &key) in keys.iter().enumerate() {
             let Ok(offset) = u16::try_from(offset) else {
                 break;
             };
             let position = Position::new(start.x.saturating_add(offset), start.y);
-            let Some(key) = *key else {
-                continue;
-            };
             if !visible.contains(position) {
                 continue;
             }
@@ -181,14 +178,10 @@ pub(crate) mod tests {
 
     #[test]
     fn joins_the_columns_of_one_key_and_skips_hidden_columns() {
-        let a = Some(KeyCode::Char('a'));
-        let b = Some(KeyCode::Char('b'));
+        let a = KeyCode::Char('a');
+        let b = KeyCode::Char('b');
         let (_, buttons) = draw_labels(10, 1, |ui| {
-            ui.add_label(
-                Position::new(1, 0),
-                &[a, a, None, b, b, b],
-                Rect::new(0, 0, 6, 1),
-            );
+            ui.add_label(Position::new(1, 0), &[a, a, b, b, b], Rect::new(0, 0, 5, 1));
         });
 
         assert_eq!(
@@ -199,7 +192,7 @@ pub(crate) mod tests {
                     key: KeyCode::Char('a')
                 },
                 Button {
-                    area: Rect::new(4, 0, 2, 1),
+                    area: Rect::new(3, 0, 2, 1),
                     key: KeyCode::Char('b')
                 },
             ]

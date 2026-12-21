@@ -179,11 +179,10 @@ impl TextField {
     }
 
     /// The key that a click on each column of spans sends: the key of the field.
-    pub(crate) fn column_keys(&self) -> Vec<Option<KeyCode>> {
+    pub(crate) fn column_keys(&self) -> Vec<KeyCode> {
         let mut keys = self.shortcut.column_keys();
         let width = self.spans().iter().map(Span::width).sum();
-        let key = keys.first().copied().flatten();
-        keys.resize(width, key);
+        keys.resize(width, keys[0]);
         keys
     }
 

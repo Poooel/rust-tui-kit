@@ -21,13 +21,14 @@ pub const GLOW_PERIOD: Duration = Duration::from_secs(1);
 const GLOW_RADIUS: f32 = 3.0;
 
 /// The columns between the edge of an area and the items of its bottom title: the corner
-/// and "─┘ " at the left, or " └─" and the corner at the right.
-const BOTTOM_TITLE_OFFSET: u16 = 4;
+/// and "─┘" at the left, or "└─" and the corner at the right.
+const BOTTOM_TITLE_OFFSET: u16 = 3;
 
 /// The columns around a right-aligned title in the outer frame: "╭─┐ " and " ┌─╮".
 const FRAME_TITLE_BORDER: usize = 8;
 
-/// The space between two items in a border.
+/// The space between two items in a border: the right space of one item and the left space
+/// of the next.
 const ITEM_SEPARATOR: &str = "  ";
 
 /// Returns an area of the given size in the center of area.
@@ -68,8 +69,10 @@ pub fn popup(ui: &mut Ui, area: Rect, color: Color, title: Option<&str>) -> Rect
     ui.open_popup(area);
     ui.render_widget(Clear, area);
     let close = Shortcut::new("esc close", "esc");
+    let mut items = Items::default();
+    items.push(close.spans(), close.column_keys());
     let mut block = rounded_block(color).title_bottom(border_title(
-        Line::from(close.spans()),
+        Line::from(items.spans),
         TitlePosition::Bottom,
         color,
     ));
@@ -80,7 +83,7 @@ pub fn popup(ui: &mut Ui, area: Rect, color: Color, title: Option<&str>) -> Rect
     ui.render_widget(block, area);
     ui.add_label(
         bottom_items_start(area),
-        &close.column_keys(),
+        &items.keys,
         bottom_title_area(area),
     );
     inner
@@ -211,7 +214,7 @@ impl Shortcut {
 
     /// The key that a click on each column of the label sends. Each key of "n/N" is sent
     /// from its own column, and the first key from the other columns.
-    pub(crate) fn column_keys(&self) -> Vec<Option<KeyCode>> {
+    pub(crate) fn column_keys(&self) -> Vec<KeyCode> {
         let parts = key_parts(&self.key).expect("Shortcut::new checks the key");
         let (start, _) = self.key_range().expect("Shortcut::new checks the key");
         let first = parts[0].1;
@@ -223,7 +226,7 @@ impl Shortcut {
                     .iter()
                     .find(|(offset, _)| start + offset == index)
                     .map_or(first, |(_, key)| *key);
-                std::iter::repeat_n(Some(key), character.width().unwrap_or(0))
+                std::iter::repeat_n(key, character.width().unwrap_or(0))
             })
             .collect()
     }
@@ -269,30 +272,28 @@ fn key_code(key: &str) -> Option<KeyCode> {
     }
 }
 
-/// Labels in a border, two spaces apart, with the key of each column.
+/// Labels in a border, with the key of each column. The space on each side of a label is
+/// part of its button. border_title and ITEM_SEPARATOR draw these spaces.
 #[derive(Debug, Default)]
 struct Items {
     spans: Vec<Span<'static>>,
-    keys: Vec<Option<KeyCode>>,
+    keys: Vec<KeyCode>,
 }
 
 impl Items {
-    fn push(&mut self, spans: Vec<Span<'static>>, keys: Vec<Option<KeyCode>>) {
+    fn push(&mut self, spans: Vec<Span<'static>>, keys: Vec<KeyCode>) {
         if !self.spans.is_empty() {
             self.spans.push(Span::raw(ITEM_SEPARATOR));
-            self.keys.extend([None; ITEM_SEPARATOR.len()]);
         }
         self.spans.extend(spans);
-        self.keys.extend(keys);
+        self.keys.extend(keys.first());
+        self.keys.extend(&keys);
+        self.keys.extend(keys.last());
     }
 
-    /// The column where the next item starts.
-    fn next_column(&self) -> usize {
-        if self.keys.is_empty() {
-            0
-        } else {
-            self.keys.len() + ITEM_SEPARATOR.len()
-        }
+    /// The column where the text of the next item starts, after its left space.
+    fn next_text_column(&self) -> usize {
+        self.keys.len() + 1
     }
 }
 
@@ -339,7 +340,7 @@ impl<'a> Panel<'a> {
     #[must_use]
     pub fn field(mut self, field: &TextField) -> Self {
         if field.is_editing() {
-            self.cursor = Some(self.bottom.next_column() + field.cursor_offset());
+            self.cursor = Some(self.bottom.next_text_column() + field.cursor_offset());
             self.typing = true;
         }
         self.bottom.push(field.spans(), field.column_keys());
@@ -569,19 +570,19 @@ mod tests {
 
     #[test]
     fn sends_each_key_of_a_label_from_its_own_column() {
-        let n = Some(KeyCode::Char('n'));
+        let n = KeyCode::Char('n');
 
         let keys = Shortcut::new("n/N match", "n/N").column_keys();
 
         assert_eq!(keys.len(), 9);
-        assert_eq!(keys[..4], [n, n, Some(KeyCode::Char('N')), n]);
+        assert_eq!(keys[..4], [n, n, KeyCode::Char('N'), n]);
         assert_eq!(
             Shortcut::new("tab pane", "tab").column_keys()[7],
-            Some(KeyCode::Tab)
+            KeyCode::Tab
         );
         assert_eq!(
             Shortcut::new("Restart", "r").column_keys()[6],
-            Some(KeyCode::Char('r'))
+            KeyCode::Char('r')
         );
     }
 
@@ -667,11 +668,11 @@ mod tests {
             for (text, key) in label_texts(&buffer, &buttons) {
                 let label = shortcuts
                     .iter()
-                    .find(|shortcut| shortcut.column_keys().contains(&Some(key)))
+                    .find(|shortcut| shortcut.column_keys().contains(&key))
                     .map(Shortcut::label)
                     .expect("a frame shortcut");
                 assert!(
-                    label.ends_with(&text),
+                    format!(" {label} ").ends_with(&text),
                     "width {width}: {text:?} in {label:?}"
                 );
             }
@@ -679,9 +680,9 @@ mod tests {
                 assert_eq!(
                     label_texts(&buffer, &buttons),
                     [
-                        ("? help".to_owned(), KeyCode::Char('?')),
-                        ("tab pane".to_owned(), KeyCode::Tab),
-                        ("quit".to_owned(), KeyCode::Char('q')),
+                        (" ? help ".to_owned(), KeyCode::Char('?')),
+                        (" tab pane ".to_owned(), KeyCode::Tab),
+                        (" quit ".to_owned(), KeyCode::Char('q')),
                     ]
                 );
             }
@@ -704,14 +705,14 @@ mod tests {
         assert_eq!(
             label_texts(&buffer, &buttons),
             [
-                ("n/".to_owned(), KeyCode::Char('n')),
+                (" n/".to_owned(), KeyCode::Char('n')),
                 ("N".to_owned(), KeyCode::Char('N')),
-                (" match".to_owned(), KeyCode::Char('n')),
-                ("filter".to_owned(), KeyCode::Char('f')),
-                ("save".to_owned(), KeyCode::Char('s')),
+                (" match ".to_owned(), KeyCode::Char('n')),
+                (" filter ".to_owned(), KeyCode::Char('f')),
+                (" save ".to_owned(), KeyCode::Char('s')),
             ]
         );
-        assert_eq!(buttons[0].area, Rect::new(4, 2, 2, 1));
+        assert_eq!(buttons[0].area, Rect::new(3, 2, 3, 1));
     }
 
     #[test]
@@ -746,7 +747,7 @@ mod tests {
 
         assert_eq!(
             label_texts(&buffer, &buttons),
-            [("esc close".to_owned(), KeyCode::Esc)]
+            [(" esc close ".to_owned(), KeyCode::Esc)]
         );
         assert!(row(&buffer, 5).contains("╰─┘ esc close └─"));
     }

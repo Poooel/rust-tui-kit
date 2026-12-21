@@ -510,6 +510,9 @@ mod tests {
             "a release outside the label does nothing"
         );
 
+        click_at(&mut screen, &mut tool, (count.0 - 1, count.1));
+        assert_eq!(tool.keys.len(), 2, "the space beside the text is a button");
+
         assert_eq!(
             click_at(&mut screen, &mut tool, find(&buffer, "quit")),
             Flow::Quit
@@ -547,7 +550,11 @@ mod tests {
         assert_eq!(buffer[(x, y)].bg, SELECTION);
         assert_eq!(buffer[(x, y)].fg, ACCENT);
         assert_eq!(buffer[(x + 1, y)].fg, TEXT);
-        assert_eq!(buffer[(x - 1, y)].bg, BACKGROUND);
+        let end = x + "count".len() as u16;
+        assert_eq!(buffer[(x - 1, y)].bg, SELECTION);
+        assert_eq!(buffer[(end, y)].bg, SELECTION);
+        assert_eq!(buffer[(x - 2, y)].bg, BACKGROUND);
+        assert_eq!(buffer[(end + 1, y)].bg, BACKGROUND);
     }
 
     #[test]
