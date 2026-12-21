@@ -1,6 +1,6 @@
 # Rust TUI Kit Plan
 
-Status: steps 1 to 6 done. The three tools use v0.2.0 on their rust-tui-kit
+Status: steps 1 to 6 done. The three tools use v0.3.0 on their rust-tui-kit
 branches. Merging them to main is open (a merge creates a release).
 
 Last updated: 2026-12-21
@@ -29,7 +29,7 @@ The crate has two goals:
 - Do not use a monorepo or a Cargo workspace for the tools.
 - The tools use a git dependency on a tag:
 
-      rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.2.0" }
+      rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.3.0" }
 
   Cargo.lock pins the exact commit.
 - Make one crate with modules. Do not add feature flags. All tools need all
@@ -154,15 +154,25 @@ and 2.
 
 ## 8. Mouse
 
-- A tool opts in to mouse capture. The kit turns capture off on exit and after
-  a panic, and ignores mouse events while the help is open.
+- The kit always captures the mouse. It turns capture off and resets the
+  pointer shape on exit and after a panic.
+- Every shortcut label is a button, as in OpenCode: a left press and release on
+  the same label sends its key. The tool gets the mouse event first, so it can
+  focus the pane under the pointer. Text-field and task labels are buttons too.
+  In "n/N match", the N column sends N and the other columns send n.
+- The label under the pointer gets the SELECTION background, and the terminal
+  shows its hand pointer there (OSC 22, as in OpenTUI).
+- While a text field is edited, labels do nothing, because a click would type
+  their key.
+- A popup is modal: only its labels work, and the tool gets no mouse events.
+  Each popup has an "esc close" label, and a click outside it closes it.
 - rust-logs-explorer: the wheel scrolls the pane under the pointer. A click
   focuses a pane and selects the browser file or viewer line under it. A click
   does not load a file.
 - rust-logs-monitor: the wheel moves the selection in the pane under the
   pointer. A click focuses a pane and selects the file or logger under it.
-- rust-monitor: no mouse capture. It has no useful mouse actions, and capture
-  stops normal text selection.
+- rust-monitor: only the labels. Text selection needs Shift, as in the other
+  tools.
 
 ## 9. Open questions
 
@@ -183,3 +193,5 @@ and 2.
 - 2026-12-21: v0.1.0 released; the three tools moved to it.
 - 2026-12-21: Mouse actions as in section 8. v0.2.0 released with mouse
   capture.
+- 2026-12-21: Shortcut labels are buttons, popups close with a click outside,
+  hand pointer over labels. v0.3.0 released. Mouse capture is always on.
