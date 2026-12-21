@@ -1,6 +1,7 @@
-//! Keyboard input: movement keys, list selection and text fields.
+//! Input: movement keys, list selection, mouse rows and text fields.
 
-use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent};
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::Span;
 use tui_input::Input;
@@ -54,6 +55,13 @@ pub fn moved_index(index: usize, len: usize, delta: isize) -> usize {
 /// Keeps index inside a list of len items.
 pub fn clamp_index(index: usize, len: usize) -> usize {
     if len == 0 { 0 } else { index.min(len - 1) }
+}
+
+/// The row of the mouse pointer inside area, counted from the top of area. None when the
+/// pointer is outside area.
+pub fn mouse_row(area: Rect, mouse: &MouseEvent) -> Option<usize> {
+    area.contains(Position::new(mouse.column, mouse.row))
+        .then(|| usize::from(mouse.row - area.y))
 }
 
 /// The marker in front of the selected row of a list.
@@ -178,10 +186,10 @@ impl TextField {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::crossterm::event::KeyModifiers;
+    use ratatui::crossterm::event::{KeyModifiers, MouseEventKind};
 
     use super::*;
-    use crate::testing::{ctrl, key};
+    use crate::testing::{ctrl, key, mouse};
     use crate::theme::{ACCENT, MUTED};
 
     fn typed(field: &mut TextField, text: &str) {
@@ -260,5 +268,16 @@ mod tests {
         assert_eq!(text, "- exclude: xy");
         assert_eq!(spans[2].style.fg, Some(ACCENT));
         assert_eq!(field.cursor_offset(), "- exclude: xy".len());
+    }
+
+    #[test]
+    fn finds_the_mouse_row_inside_an_area() {
+        let area = Rect::new(2, 3, 10, 4);
+        let at = |column, row| mouse(MouseEventKind::ScrollDown, column, row);
+
+        assert_eq!(mouse_row(area, &at(2, 3)), Some(0));
+        assert_eq!(mouse_row(area, &at(11, 6)), Some(3));
+        assert_eq!(mouse_row(area, &at(12, 6)), None);
+        assert_eq!(mouse_row(area, &at(5, 7)), None);
     }
 }

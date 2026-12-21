@@ -1,8 +1,8 @@
-//! Helpers for render and key tests in the kit and in the tools.
+//! Helpers for render, key and mouse tests in the kit and in the tools.
 
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::{Frame, Terminal};
 
 use crate::terminal::{Screen, Tool};
@@ -42,4 +42,14 @@ pub fn key(code: KeyCode) -> KeyEvent {
 /// A pressed key with Ctrl.
 pub fn ctrl(character: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(character), KeyModifiers::CONTROL)
+}
+
+/// A mouse event without modifiers at a terminal cell.
+pub fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+    MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    }
 }

@@ -1,11 +1,13 @@
 //! The run loop: terminal setup, event routing, the outer frame and the help overlay.
 
 use std::io;
+use std::panic;
 use std::time::Duration;
 
 use ratatui::crossterm::event::{
-    self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, KeyboardEnhancementFlags,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::{Margin, Rect};
@@ -63,9 +65,16 @@ pub trait Tool {
     /// Handles a pressed or repeated key. Ctrl+C and keys for the open help do not come here.
     fn handle_key(&mut self, key: KeyEvent) -> KeyOutcome;
 
-    /// Handles the other events, as key releases and resizes. The kit sends one resize event
-    /// with the terminal size before the first frame.
+    /// Handles the other events: key releases, resizes, and mouse events when the tool
+    /// captures the mouse. The kit sends one resize event with the terminal size before the
+    /// first frame. Mouse events do not come here while the help is open.
     fn handle_event(&mut self, _event: &Event) {}
+
+    /// True when the tool reads mouse events. The kit then captures the mouse, and the
+    /// terminal's own text selection needs Shift.
+    fn captures_mouse(&self) -> bool {
+        false
+    }
 }
 
 /// The state that the kit keeps for a tool: the help overlay.
@@ -86,6 +95,9 @@ impl Screen {
     /// Routes one event. Ctrl+C quits. The open help takes the keys. Then the tool gets the
     /// key. When the tool ignores it, ? opens the help and q or Q quits.
     pub fn handle_event<T: Tool>(&mut self, tool: &mut T, event: Event) -> Flow {
+        if self.help.is_open() && matches!(event, Event::Mouse(_)) {
+            return Flow::Continue;
+        }
         let Event::Key(key) = event else {
             tool.handle_event(&event);
             return Flow::Continue;
@@ -150,6 +162,11 @@ pub fn run<T: Tool>(tool: &mut T) -> io::Result<()> {
 
 fn run_loop<T: Tool>(terminal: &mut DefaultTerminal, tool: &mut T) -> io::Result<()> {
     let _key_event_types = KeyEventTypes::enable()?;
+    let _mouse_capture = if tool.captures_mouse() {
+        Some(MouseCapture::enable()?)
+    } else {
+        None
+    };
     let mut screen = Screen::new();
     let size = terminal.size()?;
     tool.handle_event(&Event::Resize(size.width, size.height));
@@ -188,19 +205,42 @@ impl Drop for KeyEventTypes {
     }
 }
 
+/// Captures the mouse while it lives. A panic hook also releases the mouse, because a tool
+/// built with panic = "abort" does not run Drop.
+struct MouseCapture;
+
+impl MouseCapture {
+    fn enable() -> io::Result<Self> {
+        execute!(io::stdout(), EnableMouseCapture)?;
+        let previous = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            let _ = execute!(io::stdout(), DisableMouseCapture);
+            previous(info);
+        }));
+        Ok(Self)
+    }
+}
+
+impl Drop for MouseCapture {
+    fn drop(&mut self) {
+        let _ = execute!(io::stdout(), DisableMouseCapture);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use ratatui::crossterm::event::{KeyEventState, KeyModifiers};
+    use ratatui::crossterm::event::{KeyEventState, KeyModifiers, MouseButton, MouseEventKind};
     use ratatui::widgets::Paragraph;
 
     use super::*;
-    use crate::testing::{ctrl, key, render_screen, row};
+    use crate::testing::{ctrl, key, mouse, render_screen, row};
     use crate::theme::{BACKGROUND, TEXT};
 
     #[derive(Default)]
     struct Counter {
         keys: Vec<KeyCode>,
         releases: usize,
+        clicks: usize,
         size: Option<(u16, u16)>,
     }
 
@@ -235,6 +275,7 @@ mod tests {
         fn handle_event(&mut self, event: &Event) {
             match event {
                 Event::Key(_) => self.releases += 1,
+                Event::Mouse(_) => self.clicks += 1,
                 Event::Resize(width, height) => self.size = Some((*width, *height)),
                 _ => {}
             }
@@ -332,5 +373,19 @@ mod tests {
 
         assert!((0..20).any(|y| row(&buffer, y).contains("q / ctrl-c")));
         assert!((0..20).any(|y| row(&buffer, y).contains("counter")));
+    }
+
+    #[test]
+    fn sends_mouse_events_to_the_tool_only_while_the_help_is_closed() {
+        let mut tool = Counter::default();
+        let mut screen = Screen::new();
+        let click = Event::Mouse(mouse(MouseEventKind::Down(MouseButton::Left), 3, 2));
+
+        screen.handle_event(&mut tool, click.clone());
+        assert_eq!(tool.clicks, 1);
+
+        screen.handle_event(&mut tool, Event::Key(key(KeyCode::Char('?'))));
+        screen.handle_event(&mut tool, click);
+        assert_eq!(tool.clicks, 1);
     }
 }
