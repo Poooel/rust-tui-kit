@@ -1,7 +1,7 @@
 //! The run loop: terminal setup, event routing, the outer frame, the help overlay and the
 //! clickable labels.
 
-use std::io;
+use std::io::{self, Write};
 use std::panic;
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ use ratatui::crossterm::event::{
     PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
+use ratatui::crossterm::style::Print;
 use ratatui::layout::{Margin, Position, Rect};
 use ratatui::text::Line;
 use ratatui::{DefaultTerminal, Frame};
@@ -23,6 +24,12 @@ use crate::widgets::{Shortcut, app_frame};
 
 /// The longest wait for an event before the next frame.
 pub const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(16);
+
+/// OSC 22: shows the hand pointer of the terminal, as over a link.
+const HAND_POINTER: &str = "\x1b]22;pointer\x1b\\";
+
+/// OSC 22: shows the normal pointer of the terminal again.
+const NORMAL_POINTER: &str = "\x1b]22;\x1b\\";
 
 /// What a tool did with a key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -179,6 +186,11 @@ impl Screen {
         }
     }
 
+    /// True when the pointer is on a label.
+    fn pointer_on_label(&self) -> bool {
+        self.hovered().is_some()
+    }
+
     /// The label under the pointer.
     fn hovered(&self) -> Option<Button> {
         self.pointer
@@ -222,9 +234,21 @@ fn run_loop<T: Tool>(terminal: &mut DefaultTerminal, tool: &mut T) -> io::Result
     let mut screen = Screen::new();
     let size = terminal.size()?;
     tool.handle_event(&Event::Resize(size.width, size.height));
+    let mut hand_pointer = false;
     loop {
         tool.update()?;
         terminal.draw(|frame| screen.draw(frame, tool))?;
+        if screen.pointer_on_label() != hand_pointer {
+            hand_pointer = !hand_pointer;
+            let shape = if hand_pointer {
+                HAND_POINTER
+            } else {
+                NORMAL_POINTER
+            };
+            let mut stdout = io::stdout();
+            stdout.write_all(shape.as_bytes())?;
+            stdout.flush()?;
+        }
         if event::poll(EVENT_POLL_INTERVAL)? {
             loop {
                 if screen.handle_event(tool, event::read()?) == Flow::Quit {
@@ -257,8 +281,9 @@ impl Drop for KeyEventTypes {
     }
 }
 
-/// Captures the mouse while it lives. A panic hook also releases the mouse, because a tool
-/// built with panic = "abort" does not run Drop.
+/// Captures the mouse while it lives. At the end it releases the mouse and shows the
+/// normal pointer. A panic hook does the same, because a tool built with panic = "abort"
+/// does not run Drop.
 struct MouseCapture;
 
 impl MouseCapture {
@@ -266,7 +291,7 @@ impl MouseCapture {
         execute!(io::stdout(), EnableMouseCapture)?;
         let previous = panic::take_hook();
         panic::set_hook(Box::new(move |info| {
-            let _ = execute!(io::stdout(), DisableMouseCapture);
+            release_mouse();
             previous(info);
         }));
         Ok(Self)
@@ -275,8 +300,12 @@ impl MouseCapture {
 
 impl Drop for MouseCapture {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), DisableMouseCapture);
+        release_mouse();
     }
+}
+
+fn release_mouse() {
+    let _ = execute!(io::stdout(), DisableMouseCapture, Print(NORMAL_POINTER));
 }
 
 #[cfg(test)]
@@ -511,6 +540,7 @@ mod tests {
         );
         let buffer = render_screen(&mut screen, &tool, 40, 5);
 
+        assert!(screen.pointer_on_label());
         assert_eq!(buffer[(x, y)].bg, SELECTION);
         assert_eq!(buffer[(x, y)].fg, ACCENT);
         assert_eq!(buffer[(x + 1, y)].fg, TEXT);

@@ -30,7 +30,8 @@ frame and the help, and handles Ctrl+C, `?` and `q`.
 
 The kit captures the mouse. Every shortcut label is a button: a click on it
 sends its key, after the tool gets the mouse event. The label under the pointer
-is highlighted. While a text field is edited, labels do nothing. A popup closes
+is highlighted, and the terminal shows its hand pointer there (OSC 22, as in
+Ghostty and kitty). While a text field is edited, labels do nothing. A popup closes
 with its `esc close` label or with a click outside it, and only its labels work
 while it is open.
 Mouse capture turns off the text selection of the terminal, so the user holds
