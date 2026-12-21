@@ -1,6 +1,6 @@
 # Rust TUI Kit Plan
 
-Status: steps 1 to 6 done. The three tools use v0.3.0 on their rust-tui-kit
+Status: steps 1 to 6 done. The three tools use v0.4.0 on their rust-tui-kit
 branches. Merging them to main is open (a merge creates a release).
 
 Last updated: 2026-12-21
@@ -10,7 +10,7 @@ of truth for the work. Update this document when a decision changes.
 
 ## 1. Purpose
 
-Extract the code that rust-logs-explorer, rust-logs-monitor and rust-monitor
+Extract the code that rs-logex, rs-logcfg and rs-procmon
 repeat into one shared Rust crate.
 
 The crate has two goals:
@@ -29,7 +29,7 @@ The crate has two goals:
 - Do not use a monorepo or a Cargo workspace for the tools.
 - The tools use a git dependency on a tag:
 
-      rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.3.0" }
+      rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.4.0" }
 
   Cargo.lock pins the exact commit.
 - Make one crate with modules. Do not add feature flags. All tools need all
@@ -102,11 +102,11 @@ recommendations:
 
 Defects that the kit fixes:
 
-- rust-logs-monitor and rust-monitor did not restore the terminal after a
+- rs-logcfg and rs-procmon did not restore the terminal after a
   panic.
-- rust-logs-monitor and rust-monitor gave SSH targets that start with "-" to
+- rs-logcfg and rs-procmon gave SSH targets that start with "-" to
   ssh.
-- rust-logs-explorer and rust-monitor did not cut a long status text.
+- rs-logex and rs-procmon did not cut a long status text.
 
 ## 5. Proposed modules
 
@@ -119,7 +119,8 @@ Defects that the kit fixes:
 - terminal: the Tool trait, setup, restore and run loop.
 - process: command execution with timeout and cancellation.
 - ssh: SSH command execution and shell quoting.
-- config: config loading and value checks.
+- config: config loading from ~/.config/<program name>.toml and value checks.
+- program: the program name and command line parsing.
 - testing: helpers for render tests.
 
 ## 6. Steps
@@ -166,20 +167,35 @@ and 2.
   their key.
 - A popup is modal: only its labels work, and the tool gets no mouse events.
   Each popup has an "esc close" label, and a click outside it closes it.
-- rust-logs-explorer: the wheel scrolls the pane under the pointer. A click
+- rs-logex: the wheel scrolls the pane under the pointer. A click
   focuses a pane and selects the browser file or viewer line under it. A click
   does not load a file.
-- rust-logs-monitor: the wheel moves the selection in the pane under the
+- rs-logcfg: the wheel moves the selection in the pane under the
   pointer. A click focuses a pane and selects the file or logger under it.
-- rust-monitor: only the labels. Text selection needs Shift, as in the other
+- rs-procmon: only the labels. Text selection needs Shift, as in the other
   tools.
 
-## 9. Open questions
+## 9. Names
+
+- The tools are rs-procmon (was rust-monitor), rs-logcfg (was
+  rust-logs-monitor) and rs-logex (was rust-logs-explorer). The kit keeps its
+  name.
+- Each project renames the binaries, for example to X-procmon. So a tool never
+  shows a fixed name. program::name gives the name that the program was started
+  with. Error messages use it, and --version uses it through program::parse.
+- The help has no title.
+- The default config file is ~/.config/<program name>.toml. There is no
+  fallback to the old file names.
+- rust-cpu-monitor is not part of the family yet. It will be rebuilt from the
+  start as rs-resmon. Then the temperature and CPU recording of rs-procmon
+  moves to it.
+
+## 10. Open questions
 
 - When to merge the rust-tui-kit branch of each tool to main. A push to main
   creates a release.
 
-## 10. Decision log
+## 11. Decision log
 
 - 2026-12-21: Shared crate named rust-tui-kit. Scope covers UI, input, mouse,
   terminal, process, SSH and config. No business logic.
@@ -188,10 +204,13 @@ and 2.
 - 2026-12-21: Rust 1.100.1 for the kit and all tools.
 - 2026-12-21: One crate with modules, no feature flags.
 - 2026-12-21: The user accepted all recommendations of the analysis
-  (section 4). Migration order: rust-monitor, rust-logs-monitor,
-  rust-logs-explorer.
+  (section 4). Migration order: rs-procmon, rs-logcfg,
+  rs-logex.
 - 2026-12-21: v0.1.0 released; the three tools moved to it.
 - 2026-12-21: Mouse actions as in section 8. v0.2.0 released with mouse
   capture.
 - 2026-12-21: Shortcut labels are buttons, popups close with a click outside,
   hand pointer over labels. v0.3.0 released. Mouse capture is always on.
+- 2026-12-21: New names rs-procmon, rs-logcfg and rs-logex. No fixed name in
+  the tools, and the config file is named after the program (section 9).
+  v0.4.0 released.
