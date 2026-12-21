@@ -7,6 +7,7 @@ description = "Shared terminal UI, input, process, SSH and config code for the R
 publish = false
 
 [dependencies]
+clap = { version = "4.6.6", default-features = false, features = ["std", "string"] }
 crossbeam-channel = "0.5.15"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 serde = "1.0.229"
@@ -17,4 +18,5 @@ tui-input = { version = "0.15.4", default-features = false, features = ["crosste
 unicode-width = "0.2.2"
 
 [dev-dependencies]
+clap = { version = "4.6.6", features = ["derive"] }
 serde = { version = "1.0.229", features = ["derive"] }

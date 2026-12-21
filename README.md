@@ -28,7 +28,8 @@ rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.3.0" 
 
 A tool never shows a fixed name, because each project renames the binaries (for
 example `X-procmon`). `program::name` gives the name that the program was
-started with, for error messages and `--version`. The default config file is
+started with, for error messages. `program::parse` parses the command line, and
+`--version` shows this name. The default config file is
 `~/.config/<program name>.toml`.
 
 Implement `terminal::Tool` and call `terminal::run`. The kit draws the outer
