@@ -2,3 +2,4 @@
 //! process and SSH execution, and config loading. Business logic stays in the tools.
 
 pub mod process;
+pub mod ssh;
