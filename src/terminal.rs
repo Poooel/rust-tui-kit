@@ -339,7 +339,7 @@ mod tests {
         }
 
         fn help(&self) -> HelpContent {
-            HelpContent::new("counter").section("keys", [("c", "count")])
+            HelpContent::new().section("keys", [("c", "count")])
         }
 
         fn handle_key(&mut self, key: KeyEvent) -> KeyOutcome {
@@ -453,7 +453,10 @@ mod tests {
         let buffer = render_screen(&mut screen, &tool, 60, 20);
 
         assert!((0..20).any(|y| row(&buffer, y).contains("q / ctrl-c")));
-        assert!((0..20).any(|y| row(&buffer, y).contains("counter")));
+        assert!((0..20).any(|y| {
+            let row = row(&buffer, y);
+            row.contains("  c ") && row.contains("count")
+        }));
     }
 
     #[test]
@@ -554,7 +557,7 @@ mod tests {
         screen.handle_event(&mut tool, Event::Key(key(KeyCode::Char('?'))));
         let buffer = render_screen(&mut screen, &tool, 60, 20);
 
-        click_at(&mut screen, &mut tool, find(&buffer, "counter"));
+        click_at(&mut screen, &mut tool, find(&buffer, "global"));
         assert!(screen.help().is_open());
 
         click_at(&mut screen, &mut tool, (0, 0));

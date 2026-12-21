@@ -19,11 +19,10 @@ const NO_MATCH: &str = "  no match";
 const KIT_GLOBAL_KEYS: [(&str, &str); 2] =
     [("q / ctrl-c", "quit"), ("? / esc", "open or close help")];
 
-/// The text of the help: a title, the global keys, the sections of the tool and an optional
+/// The text of the help: the global keys, the sections of the tool and an optional
 /// footer line.
 #[derive(Clone, Debug, Default)]
 pub struct HelpContent {
-    title: String,
     global: Vec<(String, String)>,
     sections: Vec<(String, Vec<(String, String)>)>,
     footer: Option<Line<'static>>,
@@ -31,17 +30,13 @@ pub struct HelpContent {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum LineKind {
-    Title,
     Heading,
     Text,
 }
 
 impl HelpContent {
-    pub fn new(title: impl Into<String>) -> Self {
-        Self {
-            title: title.into(),
-            ..Self::default()
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Adds a global key after the quit and help keys of the kit.
@@ -100,9 +95,11 @@ impl HelpContent {
             .max()
             .unwrap_or(0);
 
-        let mut lines = vec![(self.title.clone(), LineKind::Title)];
+        let mut lines = Vec::new();
         for (heading, entries) in sections {
-            lines.push((String::new(), LineKind::Text));
+            if !lines.is_empty() {
+                lines.push((String::new(), LineKind::Text));
+            }
             lines.push((heading.to_owned(), LineKind::Heading));
             lines.extend(entries.iter().map(|(keys, description)| {
                 (
@@ -204,9 +201,6 @@ impl Help {
             .map(|(text, kind)| {
                 let line = Line::from(highlighted_spans(text, &match_ranges(text, query)));
                 match kind {
-                    LineKind::Title => {
-                        line.style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
-                    }
                     LineKind::Heading => {
                         line.style(Style::default().fg(WARNING).add_modifier(Modifier::BOLD))
                     }
@@ -250,12 +244,10 @@ mod tests {
     use crate::theme::BACKGROUND;
 
     fn content() -> HelpContent {
-        HelpContent::new("rust tool")
-            .global("tab", "change pane")
-            .section(
-                "files",
-                [("up/down, j/k", "select a file"), ("f", "edit the filter")],
-            )
+        HelpContent::new().global("tab", "change pane").section(
+            "files",
+            [("up/down, j/k", "select a file"), ("f", "edit the filter")],
+        )
     }
 
     #[test]
@@ -263,8 +255,6 @@ mod tests {
         assert_eq!(
             content().text(),
             [
-                "rust tool",
-                "",
                 "global",
                 "  q / ctrl-c    quit",
                 "  ? / esc       open or close help",
@@ -332,7 +322,7 @@ mod tests {
 
     #[test]
     fn scrolls_to_center_the_first_match() {
-        let mut content = HelpContent::new("long");
+        let mut content = HelpContent::new();
         for index in 0..40 {
             content = content.section(
                 format!("section {index}"),
