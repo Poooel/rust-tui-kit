@@ -1,0 +1,11 @@
+[package]
+name = "rust-tui-kit"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Shared terminal UI, input, process, SSH and config code for the Rust terminal tools"
+publish = false
+
+[dependencies]
+crossbeam-channel = "0.5.15"
+thiserror = "2.0.16"
