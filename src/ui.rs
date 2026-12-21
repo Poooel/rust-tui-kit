@@ -24,6 +24,8 @@ pub(crate) struct Button {
 /// The clickable labels of one frame.
 #[derive(Debug, Default)]
 pub(crate) struct Clicks {
+    /// The whole frame.
+    area: Rect,
     buttons: Vec<Button>,
     popup: Option<Rect>,
 }
@@ -38,6 +40,19 @@ impl Clicks {
             .copied()
     }
 
+    /// What a click at position presses: the label under it, or the whole area outside an
+    /// open popup, which closes the popup with Esc.
+    pub fn target_at(&self, position: Position) -> Option<Button> {
+        self.button_at(position).or_else(|| {
+            self.popup
+                .filter(|popup| !popup.contains(position))
+                .map(|_| Button {
+                    area: self.area,
+                    key: KeyCode::Esc,
+                })
+        })
+    }
+
     /// True while a popup is open. The mouse is then for the popup only.
     pub fn has_popup(&self) -> bool {
         self.popup.is_some()
@@ -46,9 +61,13 @@ impl Clicks {
 
 impl<'frame, 'buffer> Ui<'frame, 'buffer> {
     pub(crate) fn new(frame: &'frame mut Frame<'buffer>) -> Self {
+        let area = frame.area();
         Self {
             frame,
-            clicks: Clicks::default(),
+            clicks: Clicks {
+                area,
+                ..Clicks::default()
+            },
             typing: false,
         }
     }
@@ -100,10 +119,8 @@ impl<'frame, 'buffer> Ui<'frame, 'buffer> {
     /// Opens a popup over area. The labels under it stop working.
     pub(crate) fn open_popup(&mut self, area: Rect) {
         self.typing = false;
-        self.clicks = Clicks {
-            buttons: Vec::new(),
-            popup: Some(area),
-        };
+        self.clicks.buttons.clear();
+        self.clicks.popup = Some(area);
     }
 }
 

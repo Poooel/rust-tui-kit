@@ -99,7 +99,8 @@ impl Screen {
 
     /// Routes one event. Ctrl+C quits. The open help takes the keys. Then the tool gets the
     /// key. When the tool ignores it, ? opens the help and q or Q quits. A left press and
-    /// release on the same label sends the key of the label in the same way.
+    /// release on the same label sends the key of the label in the same way. A click outside
+    /// an open popup sends Esc.
     pub fn handle_event<T: Tool>(&mut self, tool: &mut T, event: Event) -> Flow {
         match event {
             Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
@@ -138,7 +139,7 @@ impl Screen {
     fn handle_mouse<T: Tool>(&mut self, tool: &mut T, mouse: MouseEvent) -> Flow {
         let position = Position::new(mouse.column, mouse.row);
         self.pointer = Some(position);
-        let target = self.clicks.button_at(position);
+        let target = self.clicks.target_at(position);
         let mut clicked = None;
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) => self.pressed = target,
@@ -514,5 +515,23 @@ mod tests {
         assert_eq!(buffer[(x, y)].fg, ACCENT);
         assert_eq!(buffer[(x + 1, y)].fg, TEXT);
         assert_eq!(buffer[(x - 1, y)].bg, BACKGROUND);
+    }
+
+    #[test]
+    fn a_click_outside_the_help_closes_it_and_a_click_inside_does_not() {
+        let mut tool = Counter::default();
+        let mut screen = Screen::new();
+        screen.handle_event(&mut tool, Event::Key(key(KeyCode::Char('?'))));
+        let buffer = render_screen(&mut screen, &tool, 60, 20);
+
+        click_at(&mut screen, &mut tool, find(&buffer, "counter"));
+        assert!(screen.help().is_open());
+
+        click_at(&mut screen, &mut tool, (0, 0));
+        assert!(!screen.help().is_open());
+        assert_eq!(
+            tool.clicks, 0,
+            "the tool gets no mouse events under a popup"
+        );
     }
 }
