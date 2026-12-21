@@ -21,7 +21,7 @@ to run commands over SSH.
 Add a git dependency on a tag:
 
 ```toml
-rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.1.0" }
+rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.2.0" }
 ```
 
 Implement `terminal::Tool` and call `terminal::run`. The kit draws the outer
