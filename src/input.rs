@@ -178,6 +178,15 @@ impl TextField {
         spans
     }
 
+    /// The key that a click on each column of spans sends: the key of the field.
+    pub(crate) fn column_keys(&self) -> Vec<Option<KeyCode>> {
+        let mut keys = self.shortcut.column_keys();
+        let width = self.spans().iter().map(Span::width).sum();
+        let key = keys.first().copied().flatten();
+        keys.resize(width, key);
+        keys
+    }
+
     /// The column of the text cursor inside spans.
     pub fn cursor_offset(&self) -> usize {
         self.shortcut.label().width() + ": ".len() + self.input.visual_cursor()

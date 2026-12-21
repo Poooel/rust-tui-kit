@@ -1,6 +1,5 @@
 //! The searchable help overlay.
 
-use ratatui::Frame;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Margin};
 use ratatui::style::{Modifier, Style};
@@ -10,6 +9,7 @@ use tui_input::Input;
 use tui_input::backend::crossterm::EventHandler;
 
 use crate::theme::{ACCENT, ERROR, WARNING, base_style};
+use crate::ui::Ui;
 use crate::widgets::{centered, centered_scroll, highlighted_spans, match_ranges, popup};
 
 const QUERY_LABEL: &str = "find: ";
@@ -153,7 +153,7 @@ impl Help {
 
     /// Draws the help in the center of the screen. The size comes from the content and is
     /// limited to the screen.
-    pub fn draw(&self, frame: &mut Frame, content: &HelpContent) {
+    pub fn draw(&self, ui: &mut Ui, content: &HelpContent) {
         let lines = content.lines();
         let footer_height = u16::from(content.footer.is_some());
         let text_width = lines
@@ -169,9 +169,9 @@ impl Help {
         let area = centered(
             Constraint::Length(width),
             Constraint::Length(height),
-            frame.area().inner(Margin::new(2, 1)),
+            ui.area().inner(Margin::new(2, 1)),
         );
-        let inner = popup(frame, area, ACCENT, Some("help"));
+        let inner = popup(ui, area, ACCENT, Some("help"));
         let [query_area, text_area, footer_area] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(0),
@@ -194,7 +194,7 @@ impl Help {
         if !query.is_empty() && first_match.is_none() {
             query_spans.push(Span::styled(NO_MATCH, Style::default().fg(ERROR)));
         }
-        frame.render_widget(
+        ui.render_widget(
             Paragraph::new(Line::from(query_spans)).style(base_style()),
             query_area,
         );
@@ -219,14 +219,14 @@ impl Help {
             text.len(),
             usize::from(text_area.height),
         );
-        frame.render_widget(
+        ui.render_widget(
             Paragraph::new(text)
                 .style(base_style())
                 .scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0)),
             text_area,
         );
         if let Some(footer) = &content.footer {
-            frame.render_widget(
+            ui.render_widget(
                 Paragraph::new(footer.clone()).style(base_style()),
                 footer_area,
             );
@@ -237,7 +237,7 @@ impl Help {
             .saturating_add(QUERY_LABEL.len() as u16)
             .saturating_add(u16::try_from(self.query.visual_cursor()).unwrap_or(u16::MAX))
             .min(query_area.right().saturating_sub(1));
-        frame.set_cursor_position((cursor_x, query_area.y));
+        ui.set_cursor_position((cursor_x, query_area.y));
     }
 }
 
@@ -301,7 +301,7 @@ mod tests {
             help.handle_key(key(KeyCode::Char(character)));
         }
 
-        let buffer = render(60, 20, |frame| help.draw(frame, &content()));
+        let buffer = render(60, 20, |ui| help.draw(ui, &content()));
         let rows = (0..20).map(|y| row(&buffer, y)).collect::<Vec<_>>();
 
         let query_row = rows
@@ -325,7 +325,7 @@ mod tests {
         help.open();
         help.handle_key(key(KeyCode::Char('z')));
 
-        let buffer = render(60, 20, |frame| help.draw(frame, &content()));
+        let buffer = render(60, 20, |ui| help.draw(ui, &content()));
 
         assert!((0..20).any(|y| row(&buffer, y).contains("find: z  no match")));
     }
@@ -345,7 +345,7 @@ mod tests {
             help.handle_key(key(KeyCode::Char(character)));
         }
 
-        let buffer = render(60, 20, |frame| help.draw(frame, &content));
+        let buffer = render(60, 20, |ui| help.draw(ui, &content));
         let rows = (0..20).map(|y| row(&buffer, y)).collect::<Vec<_>>();
         let match_row = rows
             .iter()
@@ -361,7 +361,7 @@ mod tests {
         let mut help = Help::default();
         help.open();
 
-        let buffer = render(60, 20, |frame| help.draw(frame, &content));
+        let buffer = render(60, 20, |ui| help.draw(ui, &content));
         let rows = (0..20).map(|y| row(&buffer, y)).collect::<Vec<_>>();
         let footer = rows
             .iter()

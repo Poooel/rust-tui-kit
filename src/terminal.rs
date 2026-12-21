@@ -1,20 +1,24 @@
-//! The run loop: terminal setup, event routing, the outer frame and the help overlay.
+//! The run loop: terminal setup, event routing, the outer frame, the help overlay and the
+//! clickable labels.
 
 use std::io;
 use std::panic;
 use std::time::Duration;
 
+use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
-    KeyModifiers, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
-    PushKeyboardEnhancementFlags,
+    KeyModifiers, KeyboardEnhancementFlags, MouseButton, MouseEvent, MouseEventKind,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
-use ratatui::layout::{Margin, Rect};
+use ratatui::layout::{Margin, Position, Rect};
 use ratatui::text::Line;
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::help::{Help, HelpContent};
+use crate::theme::{MUTED, SELECTION, TEXT};
+use crate::ui::{Button, Clicks, Ui};
 use crate::widgets::{Shortcut, app_frame};
 
 /// The longest wait for an event before the next frame.
@@ -45,8 +49,9 @@ pub trait Tool {
         Ok(())
     }
 
-    /// Draws the tool in area, inside the outer frame.
-    fn draw(&self, frame: &mut Frame, area: Rect);
+    /// Draws the tool in area, inside the outer frame. The labels of panels and popups are
+    /// clickable.
+    fn draw(&self, ui: &mut Ui, area: Rect);
 
     /// The text at the right of the top border.
     fn status(&self) -> Option<Line<'static>> {
@@ -62,25 +67,25 @@ pub trait Tool {
     /// The searchable help. The kit adds its quit and help keys to the global section.
     fn help(&self) -> HelpContent;
 
-    /// Handles a pressed or repeated key. Ctrl+C and keys for the open help do not come here.
+    /// Handles a pressed or repeated key, or the key of a clicked label. Ctrl+C and keys for
+    /// the open help do not come here.
     fn handle_key(&mut self, key: KeyEvent) -> KeyOutcome;
 
-    /// Handles the other events: key releases, resizes, and mouse events when the tool
-    /// captures the mouse. The kit sends one resize event with the terminal size before the
-    /// first frame. Mouse events do not come here while the help is open.
+    /// Handles the other events: key releases, resizes and mouse events. The kit sends one
+    /// resize event with the terminal size before the first frame. Mouse events do not come
+    /// here while a popup is open. A click on a label comes here first, so that the tool can
+    /// focus the pane under the pointer, and then its key comes to handle_key.
     fn handle_event(&mut self, _event: &Event) {}
-
-    /// True when the tool reads mouse events. The kit then captures the mouse, and the
-    /// terminal's own text selection needs Shift.
-    fn captures_mouse(&self) -> bool {
-        false
-    }
 }
 
-/// The state that the kit keeps for a tool: the help overlay.
+/// The state that the kit keeps for a tool: the help overlay, the clickable labels of the
+/// last frame and the mouse.
 #[derive(Debug, Default)]
 pub struct Screen {
     help: Help,
+    clicks: Clicks,
+    pointer: Option<Position>,
+    pressed: Option<Button>,
 }
 
 impl Screen {
@@ -93,19 +98,22 @@ impl Screen {
     }
 
     /// Routes one event. Ctrl+C quits. The open help takes the keys. Then the tool gets the
-    /// key. When the tool ignores it, ? opens the help and q or Q quits.
+    /// key. When the tool ignores it, ? opens the help and q or Q quits. A left press and
+    /// release on the same label sends the key of the label in the same way.
     pub fn handle_event<T: Tool>(&mut self, tool: &mut T, event: Event) -> Flow {
-        if self.help.is_open() && matches!(event, Event::Mouse(_)) {
-            return Flow::Continue;
+        match event {
+            Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
+                self.handle_key(tool, key)
+            }
+            Event::Mouse(mouse) => self.handle_mouse(tool, mouse),
+            _ => {
+                tool.handle_event(&event);
+                Flow::Continue
+            }
         }
-        let Event::Key(key) = event else {
-            tool.handle_event(&event);
-            return Flow::Continue;
-        };
-        if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
-            tool.handle_event(&event);
-            return Flow::Continue;
-        }
+    }
+
+    fn handle_key<T: Tool>(&mut self, tool: &mut T, key: KeyEvent) -> Flow {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return Flow::Quit;
         }
@@ -127,16 +135,63 @@ impl Screen {
         }
     }
 
-    /// Draws the outer frame, the tool and the open help.
-    pub fn draw<T: Tool>(&self, frame: &mut Frame, tool: &T) {
+    fn handle_mouse<T: Tool>(&mut self, tool: &mut T, mouse: MouseEvent) -> Flow {
+        let position = Position::new(mouse.column, mouse.row);
+        self.pointer = Some(position);
+        let target = self.clicks.button_at(position);
+        let mut clicked = None;
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => self.pressed = target,
+            MouseEventKind::Up(MouseButton::Left) => {
+                clicked = self
+                    .pressed
+                    .take()
+                    .filter(|pressed| Some(*pressed) == target);
+            }
+            _ => {}
+        }
+        if !self.clicks.has_popup() {
+            tool.handle_event(&Event::Mouse(mouse));
+        }
+        match clicked {
+            Some(button) => self.handle_key(tool, KeyEvent::new(button.key, KeyModifiers::NONE)),
+            None => Flow::Continue,
+        }
+    }
+
+    /// Draws the outer frame, the tool and the open help. Keeps the clickable labels for the
+    /// next mouse events and highlights the label under the pointer.
+    pub fn draw<T: Tool>(&mut self, frame: &mut Frame, tool: &T) {
         let area = frame.area();
         let mut shortcuts = vec![Shortcut::new("? help", "?")];
         shortcuts.extend(tool.shortcuts());
         shortcuts.push(Shortcut::new("quit", "q"));
-        frame.render_widget(app_frame(tool.status(), &shortcuts, area.width), area);
-        tool.draw(frame, body_area(area));
+        let mut ui = Ui::new(frame);
+        app_frame(&mut ui, area, tool.status(), &shortcuts);
+        tool.draw(&mut ui, body_area(area));
         if self.help.is_open() {
-            self.help.draw(frame, &tool.help());
+            self.help.draw(&mut ui, &tool.help());
+        }
+        self.clicks = ui.into_clicks();
+        if let Some(button) = self.hovered() {
+            highlight(frame.buffer_mut(), button.area);
+        }
+    }
+
+    /// The label under the pointer.
+    fn hovered(&self) -> Option<Button> {
+        self.pointer
+            .and_then(|position| self.clicks.button_at(position))
+    }
+}
+
+/// Shows a label as pressable: SELECTION background, and TEXT in place of MUTED.
+fn highlight(buffer: &mut Buffer, area: Rect) {
+    for position in area.positions() {
+        let cell = &mut buffer[position];
+        cell.set_bg(SELECTION);
+        if cell.fg == MUTED {
+            cell.set_fg(TEXT);
         }
     }
 }
@@ -162,11 +217,7 @@ pub fn run<T: Tool>(tool: &mut T) -> io::Result<()> {
 
 fn run_loop<T: Tool>(terminal: &mut DefaultTerminal, tool: &mut T) -> io::Result<()> {
     let _key_event_types = KeyEventTypes::enable()?;
-    let _mouse_capture = if tool.captures_mouse() {
-        Some(MouseCapture::enable()?)
-    } else {
-        None
-    };
+    let _mouse_capture = MouseCapture::enable()?;
     let mut screen = Screen::new();
     let size = terminal.size()?;
     tool.handle_event(&Event::Resize(size.width, size.height));
@@ -233,8 +284,8 @@ mod tests {
     use ratatui::widgets::Paragraph;
 
     use super::*;
-    use crate::testing::{ctrl, key, mouse, render_screen, row};
-    use crate::theme::{BACKGROUND, TEXT};
+    use crate::testing::{click, ctrl, find, key, mouse, render_screen, row};
+    use crate::theme::{ACCENT, BACKGROUND, SELECTION, TEXT};
 
     #[derive(Default)]
     struct Counter {
@@ -245,8 +296,8 @@ mod tests {
     }
 
     impl Tool for Counter {
-        fn draw(&self, frame: &mut Frame, area: Rect) {
-            frame.render_widget(Paragraph::new(format!("keys {}", self.keys.len())), area);
+        fn draw(&self, ui: &mut Ui, area: Rect) {
+            ui.render_widget(Paragraph::new(format!("keys {}", self.keys.len())), area);
         }
 
         fn status(&self) -> Option<Line<'static>> {
@@ -348,9 +399,9 @@ mod tests {
     #[test]
     fn paints_the_frame_the_tool_and_the_application_background() {
         let tool = Counter::default();
-        let screen = Screen::new();
+        let mut screen = Screen::new();
 
-        let buffer = render_screen(&screen, &tool, 40, 5);
+        let buffer = render_screen(&mut screen, &tool, 40, 5);
 
         assert!(row(&buffer, 0).ends_with("─┐ ready ┌─╮"));
         assert_eq!(row(&buffer, 1), "│keys 0                                │");
@@ -369,23 +420,99 @@ mod tests {
         let mut screen = Screen::new();
         screen.handle_event(&mut tool, Event::Key(key(KeyCode::Char('?'))));
 
-        let buffer = render_screen(&screen, &tool, 60, 20);
+        let buffer = render_screen(&mut screen, &tool, 60, 20);
 
         assert!((0..20).any(|y| row(&buffer, y).contains("q / ctrl-c")));
         assert!((0..20).any(|y| row(&buffer, y).contains("counter")));
     }
 
     #[test]
-    fn sends_mouse_events_to_the_tool_only_while_the_help_is_closed() {
+    fn sends_mouse_events_to_the_tool_only_without_a_popup() {
         let mut tool = Counter::default();
         let mut screen = Screen::new();
-        let click = Event::Mouse(mouse(MouseEventKind::Down(MouseButton::Left), 3, 2));
+        let press = Event::Mouse(mouse(MouseEventKind::Down(MouseButton::Left), 3, 2));
+        render_screen(&mut screen, &tool, 60, 20);
 
-        screen.handle_event(&mut tool, click.clone());
+        screen.handle_event(&mut tool, press.clone());
         assert_eq!(tool.clicks, 1);
 
         screen.handle_event(&mut tool, Event::Key(key(KeyCode::Char('?'))));
-        screen.handle_event(&mut tool, click);
+        render_screen(&mut screen, &tool, 60, 20);
+        screen.handle_event(&mut tool, press);
         assert_eq!(tool.clicks, 1);
+    }
+
+    fn click_at(screen: &mut Screen, tool: &mut Counter, (x, y): (u16, u16)) -> Flow {
+        let [press, release] = click(x, y);
+        screen.handle_event(tool, press);
+        screen.handle_event(tool, release)
+    }
+
+    #[test]
+    fn a_click_on_a_label_sends_its_key_after_the_mouse_events() {
+        let mut tool = Counter::default();
+        let mut screen = Screen::new();
+        let buffer = render_screen(&mut screen, &tool, 40, 5);
+        let count = find(&buffer, "count");
+
+        click_at(&mut screen, &mut tool, (count.0 + 2, count.1));
+        assert_eq!(tool.keys, [KeyCode::Char('c')]);
+        assert_eq!(tool.clicks, 2);
+
+        screen.handle_event(
+            &mut tool,
+            Event::Mouse(mouse(
+                MouseEventKind::Down(MouseButton::Left),
+                count.0,
+                count.1,
+            )),
+        );
+        screen.handle_event(
+            &mut tool,
+            Event::Mouse(mouse(MouseEventKind::Up(MouseButton::Left), 1, 1)),
+        );
+        assert_eq!(
+            tool.keys.len(),
+            1,
+            "a release outside the label does nothing"
+        );
+
+        assert_eq!(
+            click_at(&mut screen, &mut tool, find(&buffer, "quit")),
+            Flow::Quit
+        );
+    }
+
+    #[test]
+    fn the_help_label_opens_the_help_and_its_close_label_closes_it() {
+        let mut tool = Counter::default();
+        let mut screen = Screen::new();
+        let buffer = render_screen(&mut screen, &tool, 60, 20);
+
+        click_at(&mut screen, &mut tool, find(&buffer, "? help"));
+        assert!(screen.help().is_open());
+
+        let buffer = render_screen(&mut screen, &tool, 60, 20);
+        click_at(&mut screen, &mut tool, find(&buffer, "esc close"));
+        assert!(!screen.help().is_open());
+    }
+
+    #[test]
+    fn highlights_the_label_under_the_pointer() {
+        let mut tool = Counter::default();
+        let mut screen = Screen::new();
+        let buffer = render_screen(&mut screen, &tool, 40, 5);
+        let (x, y) = find(&buffer, "count");
+
+        screen.handle_event(
+            &mut tool,
+            Event::Mouse(mouse(MouseEventKind::Moved, x + 1, y)),
+        );
+        let buffer = render_screen(&mut screen, &tool, 40, 5);
+
+        assert_eq!(buffer[(x, y)].bg, SELECTION);
+        assert_eq!(buffer[(x, y)].fg, ACCENT);
+        assert_eq!(buffer[(x + 1, y)].fg, TEXT);
+        assert_eq!(buffer[(x - 1, y)].bg, BACKGROUND);
     }
 }

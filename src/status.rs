@@ -54,7 +54,7 @@ impl TaskStatus {
 
 /// A shortcut label that shows the state of its task: a glow while it runs, SUCCESS or
 /// ERROR when it ends, and the label color without a status. The key stays ACCENT.
-pub fn task_spans(shortcut: &Shortcut, status: Option<TaskStatus>) -> Vec<Span<'static>> {
+pub(crate) fn task_spans(shortcut: &Shortcut, status: Option<TaskStatus>) -> Vec<Span<'static>> {
     let color = match status.map(|status| status.state) {
         Some(TaskState::Running) => {
             let progress = glow_progress(status.expect("matched Some").updated_at);

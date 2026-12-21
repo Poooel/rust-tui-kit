@@ -2,15 +2,17 @@
 
 use std::time::{Duration, Instant};
 
-use ratatui::Frame;
-use ratatui::layout::{Constraint, Flex, Layout, Rect};
+use ratatui::crossterm::event::KeyCode;
+use ratatui::layout::{Constraint, Flex, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, TitlePosition};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::input::TextField;
+use crate::status::{TaskStatus, task_spans};
 use crate::theme::{ACCENT, BACKGROUND, MATCH, MUTED, base_style};
+use crate::ui::Ui;
 
 /// The time that a glow band needs to cross its text.
 pub const GLOW_PERIOD: Duration = Duration::from_secs(1);
@@ -18,7 +20,8 @@ pub const GLOW_PERIOD: Duration = Duration::from_secs(1);
 /// The distance in characters from the center of a glow band to its edge.
 const GLOW_RADIUS: f32 = 3.0;
 
-/// The columns before the content of a left-aligned bottom title: the corner and "─┘ ".
+/// The columns between the edge of an area and the items of its bottom title: the corner
+/// and "─┘ " at the left, or " └─" and the corner at the right.
 const BOTTOM_TITLE_OFFSET: u16 = 4;
 
 /// The columns around a right-aligned title in the outer frame: "╭─┐ " and " ┌─╮".
@@ -58,39 +61,85 @@ pub fn rounded_block(color: Color) -> Block<'static> {
         .style(base_style())
 }
 
-/// Clears area, draws a rounded block over it and returns the inner area.
-pub fn popup(frame: &mut Frame, area: Rect, color: Color, title: Option<&str>) -> Rect {
-    frame.render_widget(Clear, area);
-    let mut block = rounded_block(color);
+/// Opens a popup: clears area, draws a rounded block over it with "esc close" in its
+/// bottom border, and returns the inner area. Only the labels of the popup work while it is
+/// open.
+pub fn popup(ui: &mut Ui, area: Rect, color: Color, title: Option<&str>) -> Rect {
+    ui.open_popup(area);
+    ui.render_widget(Clear, area);
+    let close = Shortcut::new("esc close", "esc");
+    let mut block = rounded_block(color).title_bottom(border_title(
+        Line::from(close.spans()),
+        TitlePosition::Bottom,
+        color,
+    ));
     if let Some(title) = title {
         block = block.title_top(border_title(Line::from(title), TitlePosition::Top, color));
     }
     let inner = block.inner(area);
-    frame.render_widget(block, area);
+    ui.render_widget(block, area);
+    ui.add_label(
+        bottom_items_start(area),
+        &close.column_keys(),
+        bottom_title_area(area),
+    );
     inner
 }
 
-/// The border around the whole screen, with the status at the top right and the shortcuts
-/// at the bottom right. The status is cut at the end when it is wider than the frame.
-pub fn app_frame(
-    status: Option<Line<'static>>,
-    shortcuts: &[Shortcut],
-    width: u16,
-) -> Block<'static> {
+/// Draws the border around the whole screen, with the status at the top right and the
+/// clickable shortcuts at the bottom right. The status is cut at the end when it is wider
+/// than the frame. The shortcuts are cut at the start.
+pub fn app_frame(ui: &mut Ui, area: Rect, status: Option<Line<'static>>, shortcuts: &[Shortcut]) {
+    let mut items = Items::default();
+    for shortcut in shortcuts {
+        items.push(shortcut.spans(), shortcut.column_keys());
+    }
+    let width = items.keys.len();
     let mut block = rounded_block(MUTED).title_bottom(
-        border_title(shortcut_line(shortcuts), TitlePosition::Bottom, MUTED).right_aligned(),
+        border_title(Line::from(items.spans), TitlePosition::Bottom, MUTED).right_aligned(),
     );
     if let Some(status) = status {
         let status = truncate_line(
             status,
-            usize::from(width).saturating_sub(FRAME_TITLE_BORDER),
+            usize::from(area.width).saturating_sub(FRAME_TITLE_BORDER),
         );
         block = block.title_top(border_title(status, TitlePosition::Top, MUTED).right_aligned());
     }
-    block
+    ui.render_widget(block, area);
+
+    // A right-aligned title keeps its end and loses its start when it is too wide.
+    let end = i32::from(area.right()) - i32::from(BOTTOM_TITLE_OFFSET);
+    let start = end - i32::try_from(width).unwrap_or(i32::MAX);
+    let first_column = i32::from(area.x) + 1;
+    let hidden = usize::try_from(first_column - start).unwrap_or(0);
+    let x = u16::try_from(start.max(first_column)).unwrap_or(u16::MAX);
+    ui.add_label(
+        Position::new(x, area.bottom().saturating_sub(1)),
+        items.keys.get(hidden..).unwrap_or_default(),
+        bottom_title_area(area),
+    );
 }
 
-/// A label with a key inside it, as "? help" or "filter". The key is drawn in ACCENT.
+/// The first column of the items in a left-aligned bottom title.
+fn bottom_items_start(area: Rect) -> Position {
+    Position::new(
+        area.x.saturating_add(BOTTOM_TITLE_OFFSET),
+        area.bottom().saturating_sub(1),
+    )
+}
+
+/// The bottom border between its corners, where a title can draw.
+fn bottom_title_area(area: Rect) -> Rect {
+    Rect::new(
+        area.x.saturating_add(1),
+        area.bottom().saturating_sub(1),
+        area.width.saturating_sub(2),
+        area.height.min(1),
+    )
+}
+
+/// A label with a key inside it, as "? help" or "filter". The key is drawn in ACCENT. A
+/// click on the label sends the key.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Shortcut {
     label: String,
@@ -99,11 +148,13 @@ pub struct Shortcut {
 }
 
 impl Shortcut {
-    /// Makes a MUTED label.
+    /// Makes a MUTED label. The key is one character, "tab", "esc", or such keys split by
+    /// "/", as "n/N".
     ///
     /// # Panics
     ///
-    /// Panics when the key does not appear in the label (ASCII case-insensitive).
+    /// Panics when the key does not appear in the label (ASCII case-insensitive), or when it
+    /// is not a key.
     pub fn new(label: impl Into<String>, key: impl Into<String>) -> Self {
         let shortcut = Self {
             label: label.into(),
@@ -115,6 +166,11 @@ impl Shortcut {
             "shortcut key {:?} must appear in its label {:?}",
             shortcut.key,
             shortcut.label
+        );
+        assert!(
+            key_parts(&shortcut.key).is_some(),
+            "shortcut key {:?} must be one character, tab, esc, or such keys split by /",
+            shortcut.key
         );
         shortcut
     }
@@ -153,6 +209,25 @@ impl Shortcut {
         }
     }
 
+    /// The key that a click on each column of the label sends. Each key of "n/N" is sent
+    /// from its own column, and the first key from the other columns.
+    pub(crate) fn column_keys(&self) -> Vec<Option<KeyCode>> {
+        let parts = key_parts(&self.key).expect("Shortcut::new checks the key");
+        let (start, _) = self.key_range().expect("Shortcut::new checks the key");
+        let first = parts[0].1;
+        self.label
+            .chars()
+            .enumerate()
+            .flat_map(|(index, character)| {
+                let key = parts
+                    .iter()
+                    .find(|(offset, _)| start + offset == index)
+                    .map_or(first, |(_, key)| *key);
+                std::iter::repeat_n(Some(key), character.width().unwrap_or(0))
+            })
+            .collect()
+    }
+
     /// The character range of the first ASCII case-insensitive match of the key.
     fn key_range(&self) -> Option<(usize, usize)> {
         let byte_start = self
@@ -164,22 +239,72 @@ impl Shortcut {
     }
 }
 
-/// Joins shortcut labels with two spaces.
-pub fn shortcut_line(shortcuts: &[Shortcut]) -> Line<'static> {
-    let mut spans = Vec::new();
-    for shortcut in shortcuts {
-        push_item(&mut spans, shortcut.spans());
+/// The keys in a shortcut key, each with its character offset: "n/N" gives n at 0 and N
+/// at 2.
+fn key_parts(key: &str) -> Option<Vec<(usize, KeyCode)>> {
+    if let Some(code) = key_code(key) {
+        return Some(vec![(0, code)]);
     }
-    Line::from(spans)
+    let mut parts = Vec::new();
+    let mut offset = 0;
+    for part in key.split('/') {
+        parts.push((offset, key_code(part)?));
+        offset += part.chars().count() + 1;
+    }
+    (parts.len() > 1).then_some(parts)
 }
 
-/// A rounded panel with a bold title in the top border and items in the bottom border.
+fn key_code(key: &str) -> Option<KeyCode> {
+    match key {
+        "tab" => Some(KeyCode::Tab),
+        "esc" => Some(KeyCode::Esc),
+        _ => {
+            let mut characters = key.chars();
+            let character = characters.next()?;
+            characters
+                .next()
+                .is_none()
+                .then_some(KeyCode::Char(character))
+        }
+    }
+}
+
+/// Labels in a border, two spaces apart, with the key of each column.
+#[derive(Debug, Default)]
+struct Items {
+    spans: Vec<Span<'static>>,
+    keys: Vec<Option<KeyCode>>,
+}
+
+impl Items {
+    fn push(&mut self, spans: Vec<Span<'static>>, keys: Vec<Option<KeyCode>>) {
+        if !self.spans.is_empty() {
+            self.spans.push(Span::raw(ITEM_SEPARATOR));
+            self.keys.extend([None; ITEM_SEPARATOR.len()]);
+        }
+        self.spans.extend(spans);
+        self.keys.extend(keys);
+    }
+
+    /// The column where the next item starts.
+    fn next_column(&self) -> usize {
+        if self.keys.is_empty() {
+            0
+        } else {
+            self.keys.len() + ITEM_SEPARATOR.len()
+        }
+    }
+}
+
+/// A rounded panel with a bold title in the top border and clickable items in the bottom
+/// border.
 #[derive(Debug)]
 pub struct Panel<'a> {
     title: Line<'a>,
     color: Color,
-    bottom: Vec<Span<'a>>,
+    bottom: Items,
     cursor: Option<usize>,
+    typing: bool,
 }
 
 impl<'a> Panel<'a> {
@@ -187,15 +312,17 @@ impl<'a> Panel<'a> {
         Self {
             title: title.into(),
             color,
-            bottom: Vec::new(),
+            bottom: Items::default(),
             cursor: None,
+            typing: false,
         }
     }
 
     /// Adds one shortcut label to the bottom border.
     #[must_use]
-    pub fn shortcut(self, shortcut: &Shortcut) -> Self {
-        self.item(shortcut.spans())
+    pub fn shortcut(mut self, shortcut: &Shortcut) -> Self {
+        self.bottom.push(shortcut.spans(), shortcut.column_keys());
+        self
     }
 
     /// Adds shortcut labels to the bottom border.
@@ -208,30 +335,28 @@ impl<'a> Panel<'a> {
     }
 
     /// Adds a text field to the bottom border. While the field is edited, the panel shows the
-    /// text cursor in it.
+    /// text cursor in it, and no label works, because a click would type its key.
     #[must_use]
     pub fn field(mut self, field: &TextField) -> Self {
         if field.is_editing() {
-            let separator = if self.bottom.is_empty() {
-                0
-            } else {
-                ITEM_SEPARATOR.len()
-            };
-            let start = self.bottom.iter().map(Span::width).sum::<usize>() + separator;
-            self.cursor = Some(start + field.cursor_offset());
+            self.cursor = Some(self.bottom.next_column() + field.cursor_offset());
+            self.typing = true;
         }
-        self.item(field.spans())
+        self.bottom.push(field.spans(), field.column_keys());
+        self
     }
 
-    /// Adds any spans as one item to the bottom border.
+    /// Adds a shortcut label that shows the state of its task: a glow while it runs, SUCCESS
+    /// or ERROR when it ends.
     #[must_use]
-    pub fn item(mut self, spans: Vec<Span<'a>>) -> Self {
-        push_item(&mut self.bottom, spans);
+    pub fn task(mut self, shortcut: &Shortcut, status: Option<TaskStatus>) -> Self {
+        self.bottom
+            .push(task_spans(shortcut, status), shortcut.column_keys());
         self
     }
 
     /// Draws the panel and returns its inner area.
-    pub fn render(self, frame: &mut Frame, area: Rect) -> Rect {
+    pub fn render(self, ui: &mut Ui, area: Rect) -> Rect {
         let title = self
             .title
             .patch_style(Style::default().add_modifier(Modifier::BOLD));
@@ -240,15 +365,23 @@ impl<'a> Panel<'a> {
             TitlePosition::Top,
             self.color,
         ));
-        if !self.bottom.is_empty() {
+        if !self.bottom.spans.is_empty() {
             block = block.title_bottom(border_title(
-                Line::from(self.bottom),
+                Line::from(self.bottom.spans),
                 TitlePosition::Bottom,
                 self.color,
             ));
         }
         let inner = block.inner(area);
-        frame.render_widget(block, area);
+        ui.render_widget(block, area);
+        if self.typing {
+            ui.start_typing();
+        }
+        ui.add_label(
+            bottom_items_start(area),
+            &self.bottom.keys,
+            bottom_title_area(area),
+        );
         if let Some(cursor) = self.cursor {
             let cursor = u16::try_from(cursor).unwrap_or(u16::MAX);
             let x = area
@@ -256,20 +389,10 @@ impl<'a> Panel<'a> {
                 .saturating_add(BOTTOM_TITLE_OFFSET)
                 .saturating_add(cursor)
                 .min(area.right().saturating_sub(2));
-            frame.set_cursor_position((x, area.bottom().saturating_sub(1)));
+            ui.set_cursor_position((x, area.bottom().saturating_sub(1)));
         }
         inner
     }
-}
-
-fn push_item<'a>(spans: &mut Vec<Span<'a>>, item: Vec<Span<'a>>) {
-    if item.is_empty() {
-        return;
-    }
-    if !spans.is_empty() {
-        spans.push(Span::raw(ITEM_SEPARATOR));
-    }
-    spans.extend(item);
 }
 
 /// One span per character, all in color.
@@ -404,6 +527,7 @@ mod tests {
     use super::*;
     use crate::testing::{render, row};
     use crate::theme::{GLOW, TEXT};
+    use crate::ui::tests::{draw_labels, label_texts};
 
     #[test]
     fn colors_only_the_shortcut_key_orange_without_bold() {
@@ -438,10 +562,27 @@ mod tests {
     }
 
     #[test]
-    fn joins_shortcuts_with_two_spaces() {
-        let line = shortcut_line(&[Shortcut::new("? help", "?"), Shortcut::new("quit", "q")]);
+    #[should_panic(expected = "must be one character")]
+    fn rejects_a_key_that_is_not_a_key() {
+        let _ = Shortcut::new("page down", "page");
+    }
 
-        assert_eq!(line.to_string(), "? help  quit");
+    #[test]
+    fn sends_each_key_of_a_label_from_its_own_column() {
+        let n = Some(KeyCode::Char('n'));
+
+        let keys = Shortcut::new("n/N match", "n/N").column_keys();
+
+        assert_eq!(keys.len(), 9);
+        assert_eq!(keys[..4], [n, n, Some(KeyCode::Char('N')), n]);
+        assert_eq!(
+            Shortcut::new("tab pane", "tab").column_keys()[7],
+            Some(KeyCode::Tab)
+        );
+        assert_eq!(
+            Shortcut::new("Restart", "r").column_keys()[6],
+            Some(KeyCode::Char('r'))
+        );
     }
 
     #[test]
@@ -497,16 +638,117 @@ mod tests {
 
     #[test]
     fn places_the_status_and_shortcuts_in_the_frame_borders() {
-        let block = app_frame(
-            Some(Line::from("status message that is too long")),
-            &[Shortcut::new("quit", "q")],
-            30,
-        );
-
-        let buffer = render(30, 3, |frame| frame.render_widget(block, frame.area()));
+        let buffer = render(30, 3, |ui| {
+            let area = ui.area();
+            app_frame(
+                ui,
+                area,
+                Some(Line::from("status message that is too long")),
+                &[Shortcut::new("quit", "q")],
+            );
+        });
 
         assert_eq!(row(&buffer, 0), "╭─┐ status message that is ┌─╮");
         assert!(row(&buffer, 2).ends_with("─┘ quit └─╯"));
+    }
+
+    #[test]
+    fn frame_labels_match_the_drawn_text_at_any_width() {
+        let shortcuts = [
+            Shortcut::new("? help", "?"),
+            Shortcut::new("tab pane", "tab"),
+            Shortcut::new("quit", "q"),
+        ];
+        for width in 4..40 {
+            let (buffer, buttons) = draw_labels(width, 3, |ui| {
+                let area = ui.area();
+                app_frame(ui, area, None, &shortcuts);
+            });
+            for (text, key) in label_texts(&buffer, &buttons) {
+                let label = shortcuts
+                    .iter()
+                    .find(|shortcut| shortcut.column_keys().contains(&Some(key)))
+                    .map(Shortcut::label)
+                    .expect("a frame shortcut");
+                assert!(
+                    label.ends_with(&text),
+                    "width {width}: {text:?} in {label:?}"
+                );
+            }
+            if width >= 30 {
+                assert_eq!(
+                    label_texts(&buffer, &buttons),
+                    [
+                        ("? help".to_owned(), KeyCode::Char('?')),
+                        ("tab pane".to_owned(), KeyCode::Tab),
+                        ("quit".to_owned(), KeyCode::Char('q')),
+                    ]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn makes_the_panel_items_clickable() {
+        let field = TextField::new("filter", "f", ACCENT);
+
+        let (buffer, buttons) = draw_labels(40, 3, |ui| {
+            let area = ui.area();
+            Panel::new("files", ACCENT)
+                .shortcut(&Shortcut::new("n/N match", "n/N"))
+                .field(&field)
+                .task(&Shortcut::new("save", "s"), None)
+                .render(ui, area);
+        });
+
+        assert_eq!(
+            label_texts(&buffer, &buttons),
+            [
+                ("n/".to_owned(), KeyCode::Char('n')),
+                ("N".to_owned(), KeyCode::Char('N')),
+                (" match".to_owned(), KeyCode::Char('n')),
+                ("filter".to_owned(), KeyCode::Char('f')),
+                ("save".to_owned(), KeyCode::Char('s')),
+            ]
+        );
+        assert_eq!(buttons[0].area, Rect::new(4, 2, 2, 1));
+    }
+
+    #[test]
+    fn stops_all_labels_while_a_field_is_edited() {
+        let mut field = TextField::new("filter", "f", ACCENT);
+        field.start();
+
+        let (_, buttons) = draw_labels(40, 9, |ui| {
+            let [first, second, third] =
+                Layout::vertical([Constraint::Length(3); 3]).areas(ui.area());
+            Panel::new("a", ACCENT)
+                .shortcut(&Shortcut::new("reload", "r"))
+                .render(ui, first);
+            Panel::new("b", ACCENT).field(&field).render(ui, second);
+            Panel::new("c", ACCENT)
+                .shortcut(&Shortcut::new("wrap", "w"))
+                .render(ui, third);
+        });
+
+        assert!(buttons.is_empty());
+    }
+
+    #[test]
+    fn a_popup_stops_the_labels_under_it_and_closes_with_esc() {
+        let (buffer, buttons) = draw_labels(40, 8, |ui| {
+            let area = ui.area();
+            Panel::new("a", ACCENT)
+                .shortcut(&Shortcut::new("reload", "r"))
+                .render(ui, area);
+            popup(ui, Rect::new(5, 1, 30, 5), ACCENT, Some("note"));
+        });
+
+        assert_eq!(
+            label_texts(&buffer, &buttons),
+            [("esc close".to_owned(), KeyCode::Esc)]
+        );
+        assert!(row(&buffer, 5).contains("╰─┘ esc close └─"));
     }
 
     #[test]
@@ -515,11 +757,12 @@ mod tests {
         field.start();
         field.set_value("ab");
 
-        let buffer = render(40, 3, |frame| {
+        let buffer = render(40, 3, |ui| {
+            let area = ui.area();
             Panel::new("files", ACCENT)
                 .shortcut(&Shortcut::new("reload", "r"))
                 .field(&field)
-                .render(frame, frame.area());
+                .render(ui, area);
         });
 
         assert!(row(&buffer, 0).starts_with("╭─┐ files ┌──"));

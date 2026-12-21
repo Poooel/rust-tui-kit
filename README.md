@@ -7,6 +7,7 @@ to run commands over SSH.
 
 - `theme`: colors and base styles.
 - `widgets`: border titles, panels, popups, shortcut labels, glow, highlights.
+- `ui`: the frame that a tool draws in, with its clickable labels.
 - `status`: task status (running, succeeded, failed) shown in a shortcut label.
 - `help`: the searchable help overlay.
 - `input`: movement keys, list selection, mouse rows, text fields.
@@ -26,9 +27,13 @@ rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.2.0" 
 
 Implement `terminal::Tool` and call `terminal::run`. The kit draws the outer
 frame and the help, and handles Ctrl+C, `?` and `q`.
-A tool that returns true from `Tool::captures_mouse` gets mouse events in
-`Tool::handle_event`. Mouse capture turns off the text selection of the
-terminal, so the user holds Shift to select text.
+
+The kit captures the mouse. Every shortcut label is a button: a click on it
+sends its key, after the tool gets the mouse event. The label under the pointer
+is highlighted. While a text field is edited, labels do nothing. A popup closes
+with its `esc close` label, and only its labels work while it is open.
+Mouse capture turns off the text selection of the terminal, so the user holds
+Shift to select text.
 
 ## Update a tool
 
