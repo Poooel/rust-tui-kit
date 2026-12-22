@@ -112,6 +112,14 @@ impl HelpContent {
     }
 }
 
+/// The empty columns at each side of the help.
+const PADDING_COLUMNS: u16 = 2;
+
+/// The part of the screen that the help uses when its content is smaller.
+fn percent_of(size: u16) -> u16 {
+    (u32::from(size) * 70 / 100) as u16
+}
+
 /// The open state and the search query of the help overlay.
 #[derive(Debug, Default)]
 pub struct Help {
@@ -148,8 +156,8 @@ impl Help {
         }
     }
 
-    /// Draws the help in the center of the screen. The size comes from the content and is
-    /// limited to the screen.
+    /// Draws the help in the center of the screen. It uses 70% of the screen, or more when the
+    /// content needs it. A low screen has no empty rows around the content.
     pub fn draw(&self, ui: &mut Ui, content: &HelpContent) {
         let lines = content.lines();
         // The footer has an empty line above it.
@@ -160,18 +168,29 @@ impl Help {
             .chain(content.footer.iter().map(Line::width))
             .max()
             .unwrap_or(0);
-        let width = u16::try_from(text_width + 3).unwrap_or(u16::MAX);
+        let screen = ui.area().inner(Margin::new(2, 1));
+        // Two border columns, the padding, and one column for the cursor.
+        let width = u16::try_from(text_width + 3)
+            .unwrap_or(u16::MAX)
+            .saturating_add(2 * PADDING_COLUMNS);
+        // Two border rows and the query.
         let height = u16::try_from(lines.len() + 3)
             .unwrap_or(u16::MAX)
             .saturating_add(footer_height);
+        // One row above the query, one below it, and one at the end.
+        let padded_height = height.saturating_add(3);
+        let padding = u16::from(padded_height <= screen.height);
+        let height = if padding > 0 { padded_height } else { height };
         let area = centered(
-            Constraint::Length(width),
-            Constraint::Length(height),
-            ui.area().inner(Margin::new(2, 1)),
+            Constraint::Length(width.max(percent_of(screen.width))),
+            Constraint::Length(height.max(percent_of(screen.height))),
+            screen,
         );
-        let inner = popup(ui, area, ACCENT, Some("help"));
-        let [query_area, text_area, footer_area] = Layout::vertical([
+        let inner =
+            popup(ui, area, ACCENT, Some("help")).inner(Margin::new(PADDING_COLUMNS, padding));
+        let [query_area, _, text_area, footer_area] = Layout::vertical([
             Constraint::Length(1),
+            Constraint::Length(padding),
             Constraint::Min(0),
             Constraint::Length(footer_height),
         ])
@@ -299,7 +318,7 @@ mod tests {
             .iter()
             .position(|row| row.contains("find: FILTER"))
             .unwrap();
-        assert!(rows[query_row - 1].contains("help"));
+        assert!(rows[query_row - 2].contains("help"));
         let match_row = rows
             .iter()
             .position(|row| row.contains("edit the filter"))
@@ -364,6 +383,30 @@ mod tests {
             .unwrap();
 
         assert_eq!(footer, last + 2);
-        assert!(rows[footer + 1].contains('╰'));
+        assert!(rows[footer + 2].contains('╰'));
+    }
+
+    #[test]
+    fn uses_most_of_a_large_screen_and_no_empty_rows_on_a_low_one() {
+        let mut help = Help::default();
+        help.open();
+        let rows = |width, height| {
+            let buffer = render(width, height, |ui| help.draw(ui, &content()));
+            (0..height).map(|y| row(&buffer, y)).collect::<Vec<_>>()
+        };
+
+        let large = rows(104, 42);
+        let top = large.iter().position(|row| row.contains('╭')).unwrap();
+        assert_eq!(large[top].trim().chars().count(), 70);
+        assert_eq!(
+            large.iter().filter(|row| !row.trim().is_empty()).count(),
+            28
+        );
+        assert!(large[top + 2].contains("│  find:"));
+
+        // All eight lines of the content are visible.
+        let low = rows(60, 13);
+        assert!(low[2].contains("find:"));
+        assert!(low[10].contains("edit the filter"));
     }
 }
