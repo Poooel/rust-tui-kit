@@ -84,10 +84,15 @@ pub trait Tool {
     /// the open help do not come here.
     fn handle_key(&mut self, key: KeyEvent) -> KeyOutcome;
 
+    /// Shows the lines from top on in the panel with the scroll bar name, which the user moved
+    /// with the mouse. This also works in a popup.
+    fn scroll_to(&mut self, _name: &str, _top: usize) {}
+
     /// Handles the other events: key releases, resizes and mouse events. The kit sends one
     /// resize event with the terminal size before the first frame. Mouse events do not come
     /// here while a popup is open. A click on a label comes here first, so that the tool can
-    /// focus the pane under the pointer, and then its key comes to handle_key.
+    /// focus the pane under the pointer, and then its key comes to handle_key. A press on a
+    /// scroll bar and the drag after it go to scroll_to instead.
     fn handle_event(&mut self, _event: &Event) {}
 }
 
@@ -99,6 +104,8 @@ pub struct Screen {
     clicks: Clicks,
     pointer: Option<Position>,
     pressed: Option<Button>,
+    /// The name of the scroll bar that the user drags.
+    dragged: Option<&'static str>,
 }
 
 impl Screen {
@@ -152,6 +159,9 @@ impl Screen {
     fn handle_mouse<T: Tool>(&mut self, tool: &mut T, mouse: MouseEvent) -> Flow {
         let position = Position::new(mouse.column, mouse.row);
         self.pointer = Some(position);
+        if self.handle_scroll_bar(tool, mouse) {
+            return Flow::Continue;
+        }
         let target = self.clicks.target_at(position);
         let mut clicked = None;
         match mouse.kind {
@@ -171,6 +181,28 @@ impl Screen {
             Some(button) => self.handle_key(tool, KeyEvent::new(button.key, KeyModifiers::NONE)),
             None => Flow::Continue,
         }
+    }
+
+    /// Moves a scroll bar from the press to the release, also when the pointer leaves the bar.
+    /// False if the event is not for a scroll bar.
+    fn handle_scroll_bar<T: Tool>(&mut self, tool: &mut T, mouse: MouseEvent) -> bool {
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                let position = Position::new(mouse.column, mouse.row);
+                self.dragged = self.clicks.bar_at(position).map(|bar| bar.name);
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {}
+            MouseEventKind::Up(MouseButton::Left) => return self.dragged.take().is_some(),
+            _ => return false,
+        }
+        let Some(name) = self.dragged else {
+            return false;
+        };
+        let bar = self.clicks.bar_mut(name);
+        if let Some(top) = bar.and_then(|bar| bar.move_to(mouse.row)) {
+            tool.scroll_to(name, top);
+        }
+        true
     }
 
     /// Draws the outer frame, the tool and the open help. Keeps the clickable labels for the
@@ -328,6 +360,7 @@ mod tests {
     use super::*;
     use crate::testing::{click, ctrl, find, key, mouse, render_screen, row};
     use crate::theme::{ACCENT, BACKGROUND, SELECTION, TEXT};
+    use crate::widgets::popup;
 
     #[derive(Default)]
     struct Counter {
@@ -543,6 +576,73 @@ mod tests {
         let buffer = render_screen(&mut screen, &tool, 60, 20);
         click_at(&mut screen, &mut tool, find(&buffer, "esc close"));
         assert!(!screen.help().is_open());
+    }
+
+    /// 100 lines with a scroll bar, in the tool area or in a popup.
+    #[derive(Default)]
+    struct Lines {
+        top: usize,
+        popup: bool,
+        events: usize,
+    }
+
+    impl Tool for Lines {
+        fn draw(&self, ui: &mut Ui, area: Rect) {
+            let inner = area.inner(Margin::new(1, 1));
+            ui.scroll_bar("lines", inner, self.top, 100);
+            if self.popup {
+                let inner = popup(ui, area, ACCENT, Some("lines"));
+                ui.scroll_bar("popup", inner, self.top, 100);
+            }
+        }
+
+        fn help(&self) -> HelpContent {
+            HelpContent::new()
+        }
+
+        fn handle_key(&mut self, _key: KeyEvent) -> KeyOutcome {
+            KeyOutcome::Ignored
+        }
+
+        fn scroll_to(&mut self, name: &str, top: usize) {
+            assert_eq!(name, if self.popup { "popup" } else { "lines" });
+            self.top = top;
+        }
+
+        fn handle_event(&mut self, _event: &Event) {
+            self.events += 1;
+        }
+    }
+
+    #[test]
+    fn drags_a_scroll_bar_until_the_release() {
+        for popup in [false, true] {
+            let mut tool = Lines {
+                popup,
+                ..Lines::default()
+            };
+            let mut screen = Screen::new();
+            let buffer = render_screen(&mut screen, &tool, 40, 15);
+            let (x, y) = find(&buffer, "█");
+            let mut send = |tool: &mut Lines, kind, x, y| {
+                screen.handle_event(tool, Event::Mouse(mouse(kind, x, y)));
+                render_screen(&mut screen, tool, 40, 15)
+            };
+
+            send(&mut tool, MouseEventKind::Down(MouseButton::Left), x, y);
+            assert_eq!(tool.top, 0);
+            let drag = MouseEventKind::Drag(MouseButton::Left);
+            let buffer = send(&mut tool, drag, x - 5, y + 5);
+            assert_eq!(tool.top, 50);
+            assert_eq!(find(&buffer, "█"), (x, y + 5));
+            send(&mut tool, drag, x, 14);
+            assert_eq!(tool.top, 100);
+            send(&mut tool, MouseEventKind::Up(MouseButton::Left), 0, 0);
+            assert_eq!(tool.events, 0);
+
+            send(&mut tool, drag, x, y);
+            assert_eq!(tool.top, 100, "the release ends the drag");
+        }
     }
 
     #[test]
