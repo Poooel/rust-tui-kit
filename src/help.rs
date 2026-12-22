@@ -65,7 +65,7 @@ impl HelpContent {
         self
     }
 
-    /// Adds a line below the help text, outside the scrolled area.
+    /// Adds a line below the help text, after an empty line, outside the scrolled area.
     #[must_use]
     pub fn footer(mut self, footer: Line<'static>) -> Self {
         self.footer = Some(footer);
@@ -152,7 +152,8 @@ impl Help {
     /// limited to the screen.
     pub fn draw(&self, ui: &mut Ui, content: &HelpContent) {
         let lines = content.lines();
-        let footer_height = u16::from(content.footer.is_some());
+        // The footer has an empty line above it.
+        let footer_height = if content.footer.is_some() { 2 } else { 0 };
         let text_width = lines
             .iter()
             .map(|(text, _)| text.chars().count())
@@ -221,7 +222,7 @@ impl Help {
         );
         if let Some(footer) = &content.footer {
             ui.render_widget(
-                Paragraph::new(footer.clone()).style(base_style()),
+                Paragraph::new(vec![Line::default(), footer.clone()]).style(base_style()),
                 footer_area,
             );
         }
@@ -362,7 +363,7 @@ mod tests {
             .position(|row| row.contains("edit the filter"))
             .unwrap();
 
-        assert_eq!(footer, last + 1);
+        assert_eq!(footer, last + 2);
         assert!(rows[footer + 1].contains('╰'));
     }
 }
