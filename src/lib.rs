@@ -1,9 +1,10 @@
 //! Shared code for the Rust terminal tools: theme, widgets, clickable labels, help, input,
-//! run loop, process and SSH execution, config loading and the program name. Business
+//! run loop, process and SSH execution, local host detection, config loading and the program name. Business
 //! logic stays in the tools.
 
 pub mod config;
 pub mod help;
+pub mod host;
 pub mod input;
 pub mod process;
 pub mod program;

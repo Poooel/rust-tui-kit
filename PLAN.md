@@ -97,8 +97,7 @@ recommendations:
 - Commands run with a 10 ms poll, optional input and optional cancellation.
   Errors use thiserror.
 - These stay in the tools: the CLI --config argument, the CI workflows, and
-  the explorer-only features (navigation acceleration, local host detection,
-  diagnostics).
+  the explorer-only features (navigation acceleration, diagnostics).
 
 Defects that the kit fixes:
 
@@ -119,6 +118,8 @@ Defects that the kit fixes:
 - terminal: the Tool trait, setup, restore and run loop.
 - process: command execution with timeout and cancellation.
 - ssh: SSH command execution and shell quoting.
+- host: whether an SSH target is this machine, from `ssh -G` and the local
+  user, names and addresses.
 - config: config loading from ~/.config/<program name>.toml and value checks.
 - program: the program name and command line parsing.
 - testing: helpers for render tests.
@@ -217,3 +218,6 @@ and 2.
   v0.4.0 released.
 - 2026-12-21: The space on each side of a label is part of its button. v0.5.0
   released.
+- 2026-12-22: rs-resmon joins the family (see its own PLAN.md). It also needs
+  local host detection, so this code moves from rs-logex to the kit as the host
+  module. v0.6.0 released.
