@@ -24,7 +24,7 @@ to run commands over SSH.
 Add a git dependency on a tag:
 
 ```toml
-rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.5.0" }
+rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.6.0" }
 ```
 
 A tool never shows a fixed name, because each project renames the binaries (for
