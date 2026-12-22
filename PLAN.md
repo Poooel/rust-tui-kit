@@ -170,8 +170,9 @@ and 2.
 - A scroll bar is on the right border of a panel, in the ACCENT color. The kit
   handles the press and the drag, and the tool gets only the new first line. A
   press on the mark does not move it, because one row can stand for many lines.
-- A popup is modal: only its labels and scroll bars work, and the tool gets no
-  other mouse events.
+- A popup is modal: only its labels and its scroll bar work, and the tool gets no
+  other mouse events. The wheel moves the scroll bar of the popup, also in the
+  help.
   Each popup has an "esc close" label, and a click outside it closes it.
 - rs-logex: the wheel scrolls the pane under the pointer. A click
   focuses a pane and selects the browser file or viewer line under it. A click
@@ -227,3 +228,4 @@ and 2.
   module. v0.6.0 released.
 - 2026-12-22: Scroll bars that the mouse can drag, first used in rs-dds. v0.9.0
   released.
+- 2026-12-22: The wheel scrolls popups and the help. v0.10.0 released.

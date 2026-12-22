@@ -63,6 +63,12 @@ impl ScrollBar {
         self.top = top;
         Some(top)
     }
+
+    /// Moves the lines by delta and returns the new top.
+    pub fn move_by(&mut self, delta: isize) -> usize {
+        self.top = self.top.saturating_add_signed(delta).min(self.last);
+        self.top
+    }
 }
 
 fn rounded(value: usize, divisor: usize) -> usize {
@@ -111,6 +117,12 @@ impl Clicks {
         self.bars.iter_mut().find(|bar| bar.name == name)
     }
 
+    /// The scroll bar of the open popup, if position is in the popup.
+    pub fn popup_bar_mut(&mut self, position: Position) -> Option<&mut ScrollBar> {
+        self.popup.filter(|popup| popup.contains(position))?;
+        self.bars.first_mut()
+    }
+
     /// True while a popup is open. The mouse is then for the popup only.
     pub fn has_popup(&self) -> bool {
         self.popup.is_some()
@@ -137,7 +149,8 @@ impl<'frame, 'buffer> Ui<'frame, 'buffer> {
     /// Draws the scroll position on the right border of a panel. inner is the area inside the
     /// border, top is the first visible line and last is the largest value of top. Nothing
     /// is drawn if all lines fit. The user can click and drag the bar, and the kit then calls
-    /// `Tool::scroll_to` with name. Each bar of a frame has its own name.
+    /// `Tool::scroll_to` with name. In a popup, the wheel moves the bar too. Each bar of a
+    /// frame has its own name, and a popup has at most one bar.
     pub fn scroll_bar(&mut self, name: &'static str, inner: Rect, top: usize, last: usize) {
         if inner.is_empty() || last == 0 {
             return;

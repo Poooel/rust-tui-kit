@@ -24,7 +24,7 @@ to run commands over SSH.
 Add a git dependency on a tag:
 
 ```toml
-rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.9.0" }
+rust-tui-kit = { git = "https://github.com/Poooel/rust-tui-kit", tag = "v0.10.0" }
 ```
 
 A tool never shows a fixed name, because each project renames the binaries (for
@@ -45,7 +45,7 @@ bars work while it is open.
 
 `Ui::scroll_bar` draws the scroll position on the right border of a panel. The
 user can click and drag it. The kit then calls `Tool::scroll_to` with the name of
-the bar and the new first line.
+the bar and the new first line. In a popup, the wheel moves the bar too.
 
 Mouse capture turns off the text selection of the terminal, so the user holds
 Shift to select text.

@@ -1,7 +1,7 @@
 //! The searchable help overlay.
 
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent};
-use ratatui::layout::{Constraint, Layout, Margin};
+use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -120,11 +120,13 @@ fn percent_of(size: u16) -> u16 {
     (u32::from(size) * 70 / 100) as u16
 }
 
-/// The open state and the search query of the help overlay.
+/// The open state, the search query and the scroll position of the help overlay.
 #[derive(Debug, Default)]
 pub struct Help {
     open: bool,
     query: Input,
+    /// The first visible line that the mouse chose. Without it, the first match is visible.
+    top: Option<usize>,
 }
 
 impl Help {
@@ -139,6 +141,7 @@ impl Help {
     /// Opens the help with an empty query.
     pub fn open(&mut self) {
         self.query.reset();
+        self.top = None;
         self.open = true;
     }
 
@@ -153,7 +156,12 @@ impl Help {
             self.close();
         } else {
             self.query.handle_event(&Event::Key(key));
+            self.top = None;
         }
+    }
+
+    pub(crate) fn scroll_to(&mut self, top: usize) {
+        self.top = Some(top);
     }
 
     /// Draws the help in the center of the screen. It uses 70% of the screen, or more when the
@@ -186,8 +194,8 @@ impl Help {
             Constraint::Length(height.max(percent_of(screen.height))),
             screen,
         );
-        let inner =
-            popup(ui, area, ACCENT, Some("help")).inner(Margin::new(PADDING_COLUMNS, padding));
+        let popup_inner = popup(ui, area, ACCENT, Some("help"));
+        let inner = popup_inner.inner(Margin::new(PADDING_COLUMNS, padding));
         let [query_area, _, text_area, footer_area] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(padding),
@@ -228,10 +236,11 @@ impl Help {
                 }
             })
             .collect::<Vec<_>>();
-        let scroll = centered_scroll(
-            first_match.unwrap_or(0),
-            text.len(),
-            usize::from(text_area.height),
+        let height = usize::from(text_area.height);
+        let last = text.len().saturating_sub(height);
+        let scroll = self.top.map_or_else(
+            || centered_scroll(first_match.unwrap_or(0), text.len(), height),
+            |top| top.min(last),
         );
         ui.render_widget(
             Paragraph::new(text)
@@ -239,6 +248,13 @@ impl Help {
                 .scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0)),
             text_area,
         );
+        // The bar is on the border, outside the padding.
+        let bar_area = Rect {
+            y: text_area.y,
+            height: text_area.height,
+            ..popup_inner
+        };
+        ui.scroll_bar("help", bar_area, scroll, last);
         if let Some(footer) = &content.footer {
             ui.render_widget(
                 Paragraph::new(vec![Line::default(), footer.clone()]).style(base_style()),

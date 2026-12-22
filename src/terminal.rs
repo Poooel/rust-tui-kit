@@ -25,6 +25,9 @@ use crate::widgets::{Shortcut, app_frame};
 /// The longest wait for an event before the next frame.
 pub const EVENT_POLL_INTERVAL: Duration = Duration::from_millis(16);
 
+/// The lines that one wheel step moves in a popup.
+const WHEEL_LINES: isize = 3;
+
 /// OSC 22: shows the hand pointer of the terminal, as over a link.
 const HAND_POINTER: &str = "\x1b]22;pointer\x1b\\";
 
@@ -159,6 +162,7 @@ impl Screen {
     fn handle_mouse<T: Tool>(&mut self, tool: &mut T, mouse: MouseEvent) -> Flow {
         let position = Position::new(mouse.column, mouse.row);
         self.pointer = Some(position);
+        self.handle_popup_wheel(tool, mouse);
         if self.handle_scroll_bar(tool, mouse) {
             return Flow::Continue;
         }
@@ -200,9 +204,32 @@ impl Screen {
         };
         let bar = self.clicks.bar_mut(name);
         if let Some(top) = bar.and_then(|bar| bar.move_to(mouse.row)) {
-            tool.scroll_to(name, top);
+            self.scroll_to(tool, name, top);
         }
         true
+    }
+
+    /// Scrolls the open popup, because the tool gets no mouse events while it is open.
+    fn handle_popup_wheel<T: Tool>(&mut self, tool: &mut T, mouse: MouseEvent) {
+        let delta = match mouse.kind {
+            MouseEventKind::ScrollUp => -WHEEL_LINES,
+            MouseEventKind::ScrollDown => WHEEL_LINES,
+            _ => return,
+        };
+        let position = Position::new(mouse.column, mouse.row);
+        if let Some(bar) = self.clicks.popup_bar_mut(position) {
+            let (name, top) = (bar.name, bar.move_by(delta));
+            self.scroll_to(tool, name, top);
+        }
+    }
+
+    /// The open help is on top of the tool, so the bar is then the one of the help.
+    fn scroll_to<T: Tool>(&mut self, tool: &mut T, name: &str, top: usize) {
+        if self.help.is_open() {
+            self.help.scroll_to(top);
+        } else {
+            tool.scroll_to(name, top);
+        }
     }
 
     /// Draws the outer frame, the tool and the open help. Keeps the clickable labels for the
@@ -358,7 +385,7 @@ mod tests {
     use ratatui::widgets::Paragraph;
 
     use super::*;
-    use crate::testing::{click, ctrl, find, key, mouse, render_screen, row};
+    use crate::testing::{click, ctrl, find, key, mouse, render_screen, row, text};
     use crate::theme::{ACCENT, BACKGROUND, SELECTION, TEXT};
     use crate::widgets::popup;
 
@@ -643,6 +670,49 @@ mod tests {
             send(&mut tool, drag, x, y);
             assert_eq!(tool.top, 100, "the release ends the drag");
         }
+    }
+
+    #[test]
+    fn the_wheel_scrolls_an_open_popup() {
+        let mut tool = Lines {
+            popup: true,
+            ..Lines::default()
+        };
+        let mut screen = Screen::new();
+        render_screen(&mut screen, &tool, 40, 15);
+        let mut wheel = |kind, x| {
+            screen.handle_event(&mut tool, Event::Mouse(mouse(kind, x, 5)));
+            tool.top
+        };
+
+        assert_eq!(wheel(MouseEventKind::ScrollDown, 5), 3);
+        assert_eq!(wheel(MouseEventKind::ScrollDown, 5), 6);
+        assert_eq!(wheel(MouseEventKind::ScrollDown, 0), 6, "outside the popup");
+        for top in [3, 0, 0] {
+            assert_eq!(wheel(MouseEventKind::ScrollUp, 5), top);
+        }
+        assert_eq!(tool.events, 0);
+    }
+
+    #[test]
+    fn the_wheel_scrolls_the_help_and_a_search_moves_it_again() {
+        let mut tool = Counter::default();
+        let mut screen = Screen::new();
+        screen.handle_event(&mut tool, Event::Key(key(KeyCode::Char('?'))));
+        let buffer = render_screen(&mut screen, &tool, 60, 9);
+        find(&buffer, "global");
+        find(&buffer, "█");
+
+        for _ in 0..3 {
+            let down = mouse(MouseEventKind::ScrollDown, 30, 5);
+            screen.handle_event(&mut tool, Event::Mouse(down));
+        }
+        let shown = text(&render_screen(&mut screen, &tool, 60, 9));
+        assert!(shown.contains("c           count"), "{shown}");
+        assert!(!shown.contains("global"), "{shown}");
+
+        screen.handle_event(&mut tool, Event::Key(key(KeyCode::Char('g'))));
+        find(&render_screen(&mut screen, &tool, 60, 9), "global");
     }
 
     #[test]
