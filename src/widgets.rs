@@ -89,10 +89,17 @@ pub fn popup(ui: &mut Ui, area: Rect, color: Color, title: Option<&str>) -> Rect
     inner
 }
 
-/// Draws the border around the whole screen, with the status at the top right and the
-/// clickable shortcuts at the bottom right. The status is cut at the end when it is wider
-/// than the frame. The shortcuts are cut at the start.
-pub fn app_frame(ui: &mut Ui, area: Rect, status: Option<Line<'static>>, shortcuts: &[Shortcut]) {
+/// Draws the border around the whole screen, with the status and the stepper at the top
+/// right and the clickable shortcuts at the bottom right. The status is cut at the end when
+/// it is wider than the frame. The shortcuts are cut at the start. The stepper is hidden
+/// when it does not fit.
+pub fn app_frame(
+    ui: &mut Ui,
+    area: Rect,
+    status: Option<Line<'static>>,
+    stepper: Option<&str>,
+    shortcuts: &[Shortcut],
+) {
     let mut items = Items::default();
     for shortcut in shortcuts {
         items.push(shortcut.spans(), shortcut.column_keys());
@@ -101,14 +108,29 @@ pub fn app_frame(ui: &mut Ui, area: Rect, status: Option<Line<'static>>, shortcu
     let mut block = rounded_block(MUTED).title_bottom(
         border_title(Line::from(items.spans), TitlePosition::Bottom, MUTED).right_aligned(),
     );
+    let stepper = stepper
+        .map(|value| border_title(stepper_line(value), TitlePosition::Top, MUTED))
+        .filter(|title| title.width() + 2 <= usize::from(area.width));
+    let stepper_width = stepper.as_ref().map_or(0, Line::width);
+    let mut top = Line::default();
     if let Some(status) = status {
-        let status = truncate_line(
-            status,
-            usize::from(area.width).saturating_sub(FRAME_TITLE_BORDER),
-        );
-        block = block.title_top(border_title(status, TitlePosition::Top, MUTED).right_aligned());
+        let width = usize::from(area.width).saturating_sub(FRAME_TITLE_BORDER + stepper_width);
+        if width > 0 {
+            top = border_title(truncate_line(status, width), TitlePosition::Top, MUTED);
+        }
     }
+    top.spans.extend(stepper.into_iter().flatten());
+    block = block.title_top(top.right_aligned());
     ui.render_widget(block, area);
+
+    if stepper_width > 0 {
+        // The border joints use two columns on each side. Each button has three columns.
+        let end = area.right() - 1;
+        let start = end - stepper_width as u16;
+        for (x, key) in [(start + 2, '-'), (end - 5, '+')] {
+            ui.add_label(Position::new(x, area.y), &[KeyCode::Char(key); 3], area);
+        }
+    }
 
     // A right-aligned title keeps its end and loses its start when it is too wide.
     let end = i32::from(area.right()) - i32::from(BOTTOM_TITLE_OFFSET);
@@ -121,6 +143,16 @@ pub fn app_frame(ui: &mut Ui, area: Rect, status: Option<Line<'static>>, shortcu
         items.keys.get(hidden..).unwrap_or_default(),
         bottom_title_area(area),
     );
+}
+
+/// A value between its two keys, as "- 1000ms +".
+fn stepper_line(value: &str) -> Line<'static> {
+    let key = Style::default().fg(ACCENT);
+    Line::from(vec![
+        Span::styled("-", key),
+        Span::styled(format!(" {value} "), Style::default().fg(MUTED)),
+        Span::styled("+", key),
+    ])
 }
 
 /// The first column of the items in a left-aligned bottom title.
@@ -645,12 +677,37 @@ mod tests {
                 ui,
                 area,
                 Some(Line::from("status message that is too long")),
+                None,
                 &[Shortcut::new("quit", "q")],
             );
         });
 
         assert_eq!(row(&buffer, 0), "╭─┐ status message that is ┌─╮");
         assert!(row(&buffer, 2).ends_with("─┘ quit └─╯"));
+    }
+
+    #[test]
+    fn places_the_stepper_in_its_own_part_of_the_top_border() {
+        let draw = |width| {
+            draw_labels(width, 3, |ui| {
+                let area = ui.area();
+                app_frame(ui, area, Some(Line::from("ready")), Some("5ms"), &[]);
+            })
+        };
+
+        let (buffer, buttons) = draw(30);
+        assert!(row(&buffer, 0).ends_with("─┐ ready ┌──┐ - 5ms + ┌─╮"));
+        assert_eq!(
+            label_texts(&buffer, &buttons),
+            [
+                (" - ".to_owned(), KeyCode::Char('-')),
+                (" + ".to_owned(), KeyCode::Char('+')),
+            ]
+        );
+
+        // The status is cut first, then the stepper is hidden.
+        assert_eq!(row(&draw(23).0, 0), "╭─┐ re ┌──┐ - 5ms + ┌─╮");
+        assert!(draw(10).1.is_empty());
     }
 
     #[test]
@@ -663,7 +720,7 @@ mod tests {
         for width in 4..40 {
             let (buffer, buttons) = draw_labels(width, 3, |ui| {
                 let area = ui.area();
-                app_frame(ui, area, None, &shortcuts);
+                app_frame(ui, area, None, None, &shortcuts);
             });
             for (text, key) in label_texts(&buffer, &buttons) {
                 let label = shortcuts

@@ -65,6 +65,12 @@ pub trait Tool {
         None
     }
 
+    /// A value that the user changes with the - and + keys. It is at the right of the status,
+    /// as "- 1000ms +", and its two keys are clickable.
+    fn stepper(&self) -> Option<String> {
+        None
+    }
+
     /// The tool shortcuts in the bottom border. The kit adds "? help" before them and "quit"
     /// after them.
     fn shortcuts(&self) -> Vec<Shortcut> {
@@ -175,7 +181,13 @@ impl Screen {
         shortcuts.extend(tool.shortcuts());
         shortcuts.push(Shortcut::new("quit", "q"));
         let mut ui = Ui::new(frame);
-        app_frame(&mut ui, area, tool.status(), &shortcuts);
+        app_frame(
+            &mut ui,
+            area,
+            tool.status(),
+            tool.stepper().as_deref(),
+            &shortcuts,
+        );
         tool.draw(&mut ui, body_area(area));
         if self.help.is_open() {
             self.help.draw(&mut ui, &tool.help());
