@@ -95,6 +95,24 @@ pub fn require_value(value: &str, description: &str) -> Result<(), String> {
     }
 }
 
+/// Checks where a tool searches files on a host: search_root is an absolute directory, and
+/// glob matches a base file name.
+pub fn check_file_search(host: &str, search_root: &str, glob: &str) -> Result<(), String> {
+    for (field, value) in [("search_root", search_root), ("glob", glob)] {
+        require_value(value, &format!("{field} for {host}"))?;
+        if value.contains('\0') {
+            return Err(format!("{field} for {host} must not contain NUL"));
+        }
+    }
+    if !search_root.starts_with('/') {
+        return Err(format!("search_root for {host} must be absolute"));
+    }
+    if glob.contains('/') {
+        return Err(format!("glob for {host} must match a base file name"));
+    }
+    Ok(())
+}
+
 /// Checks (name, ssh) pairs: at least one host, names unique and not empty, SSH targets not
 /// empty and not starting with "-", no NUL characters.
 pub fn check_hosts<'a>(hosts: impl IntoIterator<Item = (&'a str, &'a str)>) -> Result<(), String> {
@@ -151,6 +169,26 @@ mod tests {
 
     fn parsed(contents: &str) -> Result<Config, ConfigError> {
         parse(contents, Path::new("tool.toml"), check)
+    }
+
+    #[test]
+    fn checks_the_file_search_of_a_host() {
+        let check = |root, glob| check_file_search("nas", root, glob);
+
+        assert_eq!(check("/var/log", "*.log"), Ok(()));
+        for (root, glob, message) in [
+            (" ", "*.log", "search_root for nas must not be empty"),
+            ("logs", "*.log", "search_root for nas must be absolute"),
+            ("/var/log", "", "glob for nas must not be empty"),
+            (
+                "/var/log",
+                "a/*",
+                "glob for nas must match a base file name",
+            ),
+            ("/var/log", "a\0", "glob for nas must not contain NUL"),
+        ] {
+            assert_eq!(check(root, glob), Err(message.to_owned()));
+        }
     }
 
     #[test]
