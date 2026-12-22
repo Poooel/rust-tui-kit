@@ -1,7 +1,8 @@
-//! Decides whether an SSH target is this machine, so that a tool can run its commands
-//! without SSH.
+//! Decides whether an SSH target is this machine, and runs commands on it: with sh on this
+//! machine, or through SSH.
 
 use std::collections::HashSet;
+use std::env;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::process::Command;
 use std::time::Duration;
@@ -12,6 +13,7 @@ use nix::unistd::{User, geteuid, gethostname};
 use thiserror::Error;
 
 use crate::process::{self, ProcessError, RunOptions};
+use crate::ssh::{self, SshError};
 
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_SSH_PORT: u16 = 22;
@@ -30,6 +32,67 @@ impl HostAccess {
     pub fn resolve(target: &str, local: Option<&LocalIdentity>) -> Result<Self, ResolveError> {
         Ok(ssh_parameters(target)?.access(local))
     }
+
+    /// The name of the access on the screen.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Ssh => "ssh",
+        }
+    }
+
+    /// The process that runs command in a shell on the host of target. A local command starts
+    /// in the home directory, as a command through SSH does.
+    pub fn command(self, target: &str, command: &str) -> Command {
+        match self {
+            Self::Local => {
+                let mut shell = Command::new("sh");
+                shell.args(["-c", command]);
+                if let Some(home) = env::home_dir() {
+                    shell.current_dir(home);
+                }
+                shell
+            }
+            Self::Ssh => ssh::command(target, command),
+        }
+    }
+
+    /// Runs command on the host of target and returns its stdout.
+    pub fn run(
+        self,
+        target: &str,
+        command: &str,
+        timeout: Duration,
+        options: RunOptions<'_>,
+    ) -> Result<String, HostError> {
+        match self {
+            Self::Local => {
+                let output = process::run(&mut self.command(target, command), timeout, options)?;
+                if output.status.success() {
+                    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+                } else {
+                    Err(HostError::Exit {
+                        code: ssh::exit_code(output.status),
+                        detail: output.detail(),
+                    })
+                }
+            }
+            Self::Ssh => Ok(ssh::run(target, command, timeout, options)?),
+        }
+    }
+}
+
+/// Why a command on a host failed.
+#[derive(Debug, Error)]
+pub enum HostError {
+    #[error(transparent)]
+    Ssh(#[from] SshError),
+
+    #[error(transparent)]
+    Local(#[from] ProcessError),
+
+    #[error("command exited {code}{}", ssh::detail_suffix(.detail))]
+    Exit { code: String, detail: String },
 }
 
 #[derive(Debug, Error)]
@@ -208,6 +271,35 @@ fn normalized_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runs_local_commands_in_the_home_directory_without_ssh() {
+        let run = |command| {
+            HostAccess::Local
+                .run(
+                    "no-such-host.invalid",
+                    command,
+                    Duration::from_secs(5),
+                    RunOptions::default(),
+                )
+                .map_err(|error| error.to_string())
+        };
+
+        let home = env::home_dir().unwrap().canonicalize().unwrap();
+        assert_eq!(run("pwd -P"), Ok(format!("{}\n", home.display())));
+        assert_eq!(
+            run("echo denied >&2; exit 3"),
+            Err("command exited 3: denied".to_owned())
+        );
+    }
+
+    #[test]
+    fn uses_the_ssh_command_for_other_hosts() {
+        let command = HostAccess::Ssh.command("server-a", "uptime");
+
+        assert_eq!(command.get_program(), "ssh");
+        assert_eq!(command.get_current_dir(), None);
+    }
 
     fn local() -> LocalIdentity {
         LocalIdentity {

@@ -1,6 +1,6 @@
 //! SSH commands with the same options in all tools.
 
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 use std::time::Duration;
 
 use thiserror::Error;
@@ -30,10 +30,7 @@ pub fn run(
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
         Err(SshError::Exit {
-            code: output
-                .status
-                .code()
-                .map_or_else(|| "signal".to_owned(), |code| code.to_string()),
+            code: exit_code(output.status),
             detail: output.detail(),
         })
     }
@@ -62,7 +59,13 @@ pub enum SshError {
     Failed(String),
 }
 
-fn detail_suffix(detail: &str) -> String {
+pub(crate) fn exit_code(status: ExitStatus) -> String {
+    status
+        .code()
+        .map_or_else(|| "signal".to_owned(), |code| code.to_string())
+}
+
+pub(crate) fn detail_suffix(detail: &str) -> String {
     if detail.is_empty() {
         String::new()
     } else {

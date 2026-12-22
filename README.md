@@ -14,7 +14,7 @@ to run commands over SSH.
 - `terminal`: the `Tool` trait and the run loop.
 - `process`: command execution with timeout, input and cancellation.
 - `ssh`: SSH commands with shared options, quoting and error texts.
-- `host`: whether an SSH target is this machine.
+- `host`: whether an SSH target is this machine, and commands that run locally or over SSH.
 - `config`: config files in `~/.config`, named after the program, read as TOML.
 - `program`: the name that the program was started with.
 - `testing`: helpers for render, key and mouse tests.
